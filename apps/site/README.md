@@ -3,8 +3,8 @@
 A landing page and a guide, written as plain files by a Blood program. Run these from the root of the repository:
 
 ```sh
-blood run site.main           # writes dist/
-blood run site.preview.main   # serves dist/ at http://127.0.0.1:4321
+blood run site.preview.main   # builds the site and serves it at http://127.0.0.1:4321
+blood run site.main           # only writes dist/, to put on a host
 ```
 
 - The guide and most code samples come from the repository's [`README.md`](../../README.md), so edit them there. `blood test` fails if the site can't find a sample it needs.

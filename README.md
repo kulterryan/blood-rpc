@@ -89,7 +89,10 @@ blood pkg fetch              # once, for the dependencies
 blood test
 blood run todo.main          # the server
 blood run todo.client.main   # in another terminal
+blood run site.preview.main  # this project's website, at http://127.0.0.1:4321
 ```
+
+The repo pins its Blood version in `workspace.blood`, and `blood` downloads that version if you don't have it. No Blood yet? Run `sh install.sh` in the clone.
 
 ## 🧬 Procedures
 

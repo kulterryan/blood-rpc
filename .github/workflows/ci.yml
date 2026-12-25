@@ -21,8 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, blood: 0.0.22 }
-          - { os: macos-15, blood: 0.0.22 }
+          - { os: ubuntu-24.04, blood: pinned }
+          - { os: macos-15, blood: pinned }
           # Shows early when a new Blood release breaks something.
           - { os: ubuntu-24.04, blood: latest }
     steps:
@@ -30,18 +30,24 @@ jobs:
 
       - name: Install Blood
         run: |
-          curl -fsSLO --output-dir "$RUNNER_TEMP" https://github.com/anomalyco/blood/raw/v0.0.22/tools/install/install.sh
-          sh "$RUNNER_TEMP/install.sh" --version ${{ matrix.blood }}
+          version=latest
+          if [ "${{ matrix.blood }}" = pinned ]; then
+            version=$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' workspace.blood)
+          fi
+          sh install.sh --version "$version"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
-      - name: Use the http package of this Blood version
+      - name: Ignore the pin and use this version's packages
         if: matrix.blood == 'latest'
-        run: blood pkg update
+        run: |
+          echo "BLOOD_TOOLCHAIN=local" >> "$GITHUB_ENV"
+          BLOOD_TOOLCHAIN=local blood pkg update
 
       - run: blood pkg fetch
       - run: blood --version
       - run: blood check
       - run: blood test
+      - run: blood run site.main
 
       - name: Call the example server
         run: |

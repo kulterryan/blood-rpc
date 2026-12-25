@@ -1,4 +1,4 @@
-/// Serves `dist/` on this machine, with blood-rpc's own server: `blood run site.preview.main`.
+/// Builds the site and serves it on this machine, with blood-rpc's own server: `blood run site.preview.main`.
 namespace site.preview
 
 priv layer Files: http.App needs { std.sys.Fs } {
@@ -10,6 +10,9 @@ priv layer Files: http.App needs { std.sys.Fs } {
     }
 }
 
-pub fn main() fails { std.sys.IoError, http.RouteConflict } {
-    provide { std.sys.Host, Files } { rpc.serve(4321)? }
+pub fn main() fails { std.sys.IoError, std.Malformed, site.Broken, http.RouteConflict } {
+    provide { std.sys.Host, Files } {
+        site.build()?
+        rpc.serve(4321)?
+    }
 }
