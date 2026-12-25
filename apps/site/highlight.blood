@@ -1,0 +1,38 @@
+/// Code samples as colored HTML.
+namespace site
+
+/// `code` in a `<pre>`, with a `<span>` around each part that has a color.
+pub fn highlight(code: str, lang: str) -> str {
+    let out = "<pre tabindex=\"0\"><code>"
+    let lexer = syntax.start(lang)
+    let spans: Vec<syntax.Span> = []
+    for line in code.lines() {
+        syntax.lex_line(mut lexer, line, mut spans)
+        for span in spans {
+            let class = color(span.tone)
+            if class is .Some(name) { out.push("<span class=\"$name\">") }
+            out.push(escape(line[span.start..span.end].clone()))
+            if class.is_some() { out.push("</span>") }
+        }
+        out.push("\n")
+    }
+    out.push("</code></pre>")
+    out
+}
+
+/// The class in site.css for a kind of token.
+priv fn color(tone: syntax.Tone) -> Option<str> {
+    match tone {
+        .Keyword => .Some("keyword"),
+        .StringLit => .Some("string"),
+        .Comment => .Some("comment"),
+        .Type => .Some("type"),
+        .Function => .Some("function"),
+        .Number => .Some("number"),
+        _ => .None,
+    }
+}
+
+pub fn escape(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+}
