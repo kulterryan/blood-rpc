@@ -1,0 +1,20 @@
+/// The benchmark contract: one validated JSON procedure for POST and one for GET.
+///
+/// Elysia and Hono expose the exact same routes and payloads so all three servers
+/// receive byte-for-byte identical requests from the load generator.
+namespace bench
+
+/// 1 to 64 bytes of text.
+pub type Name = str where self.len() >= 1 && self.len() <= 64
+
+@derive(std.Json, rpc.Type)
+pub struct Greet { pub name: Name }
+
+@derive(std.Json, rpc.Type, Eq, Show)
+pub struct Message { pub message: str }
+
+/// `POST /rpc/greet` with `{"name":"world"}`.
+pub const GREET: rpc.Proc<Greet, Message> = rpc.mutation("greet", "Says hello.")
+
+/// `GET /rpc/hello?input={"name":"world"}`.
+pub const HELLO: rpc.Proc<Greet, Message> = rpc.query("hello", "Says hello over GET.")

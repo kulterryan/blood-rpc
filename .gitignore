@@ -2,3 +2,5 @@
 *.o
 /dist/
 .DS_Store
+node_modules/
+blood-bench/.build/

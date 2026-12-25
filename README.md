@@ -94,6 +94,14 @@ blood run site.preview.main  # this project's website, at http://127.0.0.1:4321
 
 The repo pins its Blood version in `workspace.blood`, and `blood` downloads that version if you don't have it. No Blood yet? Run `sh install.sh` in the clone.
 
+## ⚖️ Benchmarks
+
+[`blood-bench`](blood-bench) compares blood-rpc with Bun.serve, ElysiaJS and HonoJS on identical validated JSON endpoints: throughput, p50/p95/p99 latency, startup time and peak RSS, measured with `oha`. See [`blood-bench/README.md`](blood-bench/README.md) for the current results and how to reproduce them:
+
+```sh
+cd blood-bench && bun install && bun run bench
+```
+
 ## 🧬 Procedures
 
 Put the types and procedures in a file that server and clients share:

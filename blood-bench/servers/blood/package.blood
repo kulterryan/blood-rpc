@@ -1,0 +1,10 @@
+Package {
+    name: "bench"
+    version: "0.1.0"
+    entry: "bench.main"
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "rpc", source: .Path { path: "../../../rpc" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

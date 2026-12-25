@@ -1,0 +1,22 @@
+{
+  "name": "blood-bench",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "HTTP benchmark comparing blood-rpc, Bun.serve, ElysiaJS and HonoJS on identical RPC-style endpoints.",
+  "scripts": {
+    "bench": "bun bench.mjs",
+    "bench:quick": "bun bench.mjs --duration 2 --warmup 1 --runs 1",
+    "serve:elysia": "bun run servers/elysia.ts",
+    "serve:hono": "bun run servers/hono.ts",
+    "serve:bun": "bun run servers/bun.ts",
+    "serve:blood": "blood run bench.main"
+  },
+  "dependencies": {
+    "elysia": "^1.4.34",
+    "hono": "^5.0.5"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0"
+  }
+}

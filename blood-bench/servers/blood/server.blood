@@ -1,0 +1,23 @@
+/// Blood RPC benchmark server. Run with `blood run bench.main` from the repository root.
+namespace bench
+
+pub const PORT: u16 = 4101
+
+pub layer App.Bench: rpc.App {
+    fn routes(mut r: rpc.Router, req: http.Request) fails { rpc.Error } {
+        r.on(GREET) { who =>
+            let name: str = who.name
+            Message { message: "hello $name" }
+        }?
+        r.on(HELLO) { who =>
+            let name: str = who.name
+            Message { message: "hello $name" }
+        }?
+    }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, App.Bench, rpc.Http } {
+        rpc.serve(PORT)?
+    }
+}

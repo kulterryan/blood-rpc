@@ -1,0 +1,16 @@
+/// The contract the benchmark relies on, without opening a socket.
+namespace bench.bench_tests
+
+priv bundle Stack = { bench.App.Bench, rpc.Http, http.Call.Loopback }
+
+const JSON: str = "Content-Type: application/json"
+
+test "the benchmark contract answers valid calls and rejects empty names" {
+    provide { Stack } {
+        let post = http.call(.Post, "/rpc/greet", JSON, "{\"name\":\"world\"}")
+        assert post.status == 200 && post.body is .Text(text) && text == "{\"message\":\"hello world\"}"
+        let get = http.call(.Get, "/rpc/hello?input=%7B%22name%22%3A%22world%22%7D")
+        assert get.status == 200 && get.body is .Text(text) && text == "{\"message\":\"hello world\"}"
+        assert http.call(.Post, "/rpc/greet", JSON, "{\"name\":\"\"}").status == 422
+    }
+}

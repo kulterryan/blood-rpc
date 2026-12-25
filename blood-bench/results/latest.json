@@ -1,0 +1,886 @@
+{
+  "meta": {
+    "generatedAt": "2026-12-25T22:02:47.688Z",
+    "gitCommit": "6544afd",
+    "cpu": "Apple M4 Pro",
+    "logicalCpus": 14,
+    "memoryGb": 48,
+    "os": "darwin 25.5.0 (arm64)",
+    "versions": {
+      "blood": "blood 0.0.23 (#d1b78d0b, store vintage #ce5d0f30)",
+      "bun": "1.4.4",
+      "runner": "bun 1.4.4",
+      "oha": "oha 1.16.0",
+      "elysia": "1.4.34",
+      "hono": "5.0.5"
+    }
+  },
+  "settings": {
+    "durationSec": 5,
+    "warmupSec": 2,
+    "connections": 64,
+    "runs": 3,
+    "ohaThreads": 2,
+    "targets": [
+      "blood",
+      "bun",
+      "elysia",
+      "hono"
+    ],
+    "scenarios": [
+      "post",
+      "get"
+    ]
+  },
+  "targets": {
+    "blood": {
+      "label": "blood-rpc",
+      "startupMs": 6.54787499998929,
+      "peakRssMb": 2.4375,
+      "finalRssMb": 2.4375,
+      "scenarios": {
+        "post": {
+          "rps": 196422.64813057552,
+          "rpsMin": 190278.99557684606,
+          "rpsMax": 197624.01206055348,
+          "latencyMs": {
+            "mean": 0.3251384355629825,
+            "p50": 0.303167,
+            "p95": 0.575041,
+            "p99": 0.707334,
+            "p999": 0.937833,
+            "max": 4.089792
+          },
+          "responseThroughputMBps": 4.683080867065799,
+          "successRate": 1,
+          "non2xx": 0,
+          "runCount": 3
+        },
+        "get": {
+          "rps": 193595.7636522214,
+          "rpsMin": 186554.83495626107,
+          "rpsMax": 201241.45153934014,
+          "latencyMs": {
+            "mean": 0.32992042576952335,
+            "p50": 0.3075,
+            "p95": 0.585833,
+            "p99": 0.725833,
+            "p999": 0.919416,
+            "max": 3.3799170000000003
+          },
+          "responseThroughputMBps": 4.615682689004455,
+          "successRate": 1,
+          "non2xx": 0,
+          "runCount": 3
+        }
+      }
+    },
+    "bun": {
+      "label": "Bun.serve",
+      "startupMs": 12.691125000001193,
+      "peakRssMb": 40.453125,
+      "finalRssMb": 40.453125,
+      "scenarios": {
+        "post": {
+          "rps": 116933.24960556458,
+          "rpsMin": 115585.07548019165,
+          "rpsMax": 119523.64911724493,
+          "latencyMs": {
+            "mean": 0.5464409028390352,
+            "p50": 0.5325409999999999,
+            "p95": 0.8315,
+            "p99": 1.1184999999999998,
+            "p999": 1.427708,
+            "max": 4.7835
+          },
+          "responseThroughputMBps": 2.787905922068705,
+          "successRate": 1,
+          "non2xx": 0,
+          "runCount": 3
+        },
+        "get": {
+          "rps": 126377.8739442937,
+          "rpsMin": 123418.60048910251,
+          "rpsMax": 131226.50488073818,
+          "latencyMs": {
+            "mean": 0.5056240952653546,
+            "p50": 0.500083,
+            "p95": 0.76325,
+            "p99": 1.039959,
+            "p999": 1.262542,
+            "max": 4.799
+          },
+          "responseThroughputMBps": 3.013083313567488,
+          "successRate": 1,
+          "non2xx": 0,
+          "runCount": 3
+        }
+      }
+    },
+    "elysia": {
+      "label": "Elysia",
+      "startupMs": 40.897833000009996,
+      "peakRssMb": 59.34375,
+      "finalRssMb": 59.34375,
+      "scenarios": {
+        "post": {
+          "rps": 113400.67494916821,
+          "rpsMin": 111816.65509421298,
+          "rpsMax": 117016.46193652943,
+          "latencyMs": {
+            "mean": 0.5635192999312552,
+            "p50": 0.547125,
+            "p95": 0.857625,
+            "p99": 1.169792,
+            "p999": 1.562209,
+            "max": 4.36275
+          },
+          "responseThroughputMBps": 2.7036827790538838,
+          "successRate": 1,
+          "non2xx": 0,
+          "runCount": 3
+        },
+        "get": {
+          "rps": 125008.01997147787,
+          "rpsMin": 116226.92916645687,
+          "rpsMax": 128499.36296593926,
+          "latencyMs": {
+            "mean": 0.511159877742104,
+            "p50": 0.502,
+            "p95": 0.808834,
+            "p99": 1.0679999999999998,
+            "p999": 1.3833330000000001,
+            "max": 3.957584
+          },
+          "responseThroughputMBps": 2.98042344978995,
+          "successRate": 1,
+          "non2xx": 0,
+          "runCount": 3
+        }
+      }
+    },
+    "hono": {
+      "label": "Hono",
+      "startupMs": 14.842375000000175,
+      "peakRssMb": 50.46875,
+      "finalRssMb": 50.46875,
+      "scenarios": {
+        "post": {
+          "rps": 112384.3872764946,
+          "rpsMin": 104575.05108108209,
+          "rpsMax": 114145.18167485767,
+          "latencyMs": {
+            "mean": 0.5685845413533491,
+            "p50": 0.555875,
+            "p95": 0.864875,
+            "p99": 1.1672500000000001,
+            "p999": 1.4875,
+            "max": 4.880584000000001
+          },
+          "responseThroughputMBps": 2.6794525927661565,
+          "successRate": 1,
+          "non2xx": 0,
+          "runCount": 3
+        },
+        "get": {
+          "rps": 128893.12241956772,
+          "rpsMin": 121384.52862333323,
+          "rpsMax": 130777.90664976276,
+          "latencyMs": {
+            "mean": 0.49569743876127453,
+            "p50": 0.49208300000000005,
+            "p95": 0.763459,
+            "p99": 1.0295,
+            "p999": 1.2825410000000002,
+            "max": 3.7695
+          },
+          "responseThroughputMBps": 3.0730515103237086,
+          "successRate": 1,
+          "non2xx": 0,
+          "runCount": 3
+        }
+      }
+    }
+  },
+  "raw": {
+    "meta": {
+      "generatedAt": "2026-12-25T22:02:47.688Z",
+      "gitCommit": "6544afd",
+      "cpu": "Apple M4 Pro",
+      "logicalCpus": 14,
+      "memoryGb": 48,
+      "os": "darwin 25.5.0 (arm64)",
+      "versions": {
+        "blood": "blood 0.0.23 (#d1b78d0b, store vintage #ce5d0f30)",
+        "bun": "1.4.4",
+        "runner": "bun 1.4.4",
+        "oha": "oha 1.16.0",
+        "elysia": "1.4.34",
+        "hono": "5.0.5"
+      }
+    },
+    "settings": {
+      "durationSec": 5,
+      "warmupSec": 2,
+      "connections": 64,
+      "runs": 3,
+      "ohaThreads": 2,
+      "targets": [
+        "blood",
+        "bun",
+        "elysia",
+        "hono"
+      ],
+      "scenarios": [
+        "post",
+        "get"
+      ]
+    },
+    "targets": {
+      "blood": {
+        "label": "blood-rpc",
+        "port": 4101,
+        "startupMs": [
+          7.169334000000006,
+          6.54787499998929,
+          6.053333999996539
+        ],
+        "peakRssMb": [
+          2.4375,
+          2.421875,
+          2.4375
+        ],
+        "finalRssMb": [
+          2.4375,
+          2.421875,
+          2.4375
+        ],
+        "scenarios": {
+          "post": {
+            "runs": [
+              {
+                "rps": 197624.01206055348,
+                "successRate": 1,
+                "totalRequests": 988455,
+                "okRequests": 988455,
+                "non2xx": 0,
+                "statusCodes": {
+                  "200": 988455
+                },
+                "errors": {},
+                "latencyMs": {
+                  "min": 0.050041999999999996,
+                  "mean": 0.3231684347967155,
+                  "p50": 0.29720799999999997,
+                  "p95": 0.5732499999999999,
+                  "p99": 0.707334,
+                  "p999": 1.172958,
+                  "max": 4.089792
+                },
+                "responseThroughputBytesPerSec": 4940600.301513837,
+                "elapsedSec": 5.001694833
+              },
+              {
+                "rps": 190278.99557684606,
+                "successRate": 1,
+                "totalRequests": 951948,
+                "okRequests": 951948,
+                "non2xx": 0,
+                "statusCodes": {
+                  "200": 951948
+                },
+                "errors": {},
+                "latencyMs": {
+                  "min": 0.058125,
+                  "mean": 0.33565719129196636,
+                  "p50": 0.31712500000000005,
+                  "p95": 0.593959,
+                  "p99": 0.722875,
+                  "p999": 0.937833,
+                  "max": 3.707916
+                },
+                "responseThroughputBytesPerSec": 4756974.889421152,
+                "elapsedSec": 5.002906375
+              },
+              {
+                "rps": 196422.64813057552,
+                "successRate": 1,
+                "totalRequests": 982595,
+                "okRequests": 982595,
+                "non2xx": 0,
+                "statusCodes": {
+                  "200": 982595
+                },
+                "errors": {},
+                "latencyMs": {
+                  "min": 0.067416,
+                  "mean": 0.3251384355629825,
+                  "p50": 0.303167,
+                  "p95": 0.575041,
+                  "p99": 0.7054579999999999,
+                  "p999": 0.8906670000000001,
+                  "max": 4.336708
+                },
+                "responseThroughputBytesPerSec": 4910566.203264387,
+                "elapsedSec": 5.002452667
+              }
+            ]
+          },
+          "get": {
+            "runs": [
+              {
+                "rps": 186554.83495626107,
+                "successRate": 1,
+                "totalRequests": 933279,
+                "okRequests": 933279,
+                "non2xx": 0,
+                "statusCodes": {
+                  "200": 933279
+                },
+                "errors": {},
+                "latencyMs": {
+                  "min": 0.052958,
+                  "mean": 0.3423816822440038,
+                  "p50": 0.3165,
+                  "p95": 0.613834,
+                  "p99": 0.7855409999999999,
+                  "p999": 1.6960840000000001,
+                  "max": 7.4128750000000005
+                },
+                "responseThroughputBytesPerSec": 4663870.873906527,
+                "elapsedSec": 5.002706042
+              },
+              {
+                "rps": 193595.7636522214,
+                "successRate": 1,
+                "totalRequests": 968524,
+                "okRequests": 968524,
+                "non2xx": 0,
+                "statusCodes": {
+                  "200": 968524
+                },
+                "errors": {},
+                "latencyMs": {
+                  "min": 0.047458,
+                  "mean": 0.32992042576952335,
+                  "p50": 0.3075,
+                  "p95": 0.585833,
+                  "p99": 0.725833,
+                  "p999": 0.919416,
+                  "max": 3.3799170000000003
+                },
+                "responseThroughputBytesPerSec": 4839894.091305535,
+                "elapsedSec": 5.002816083
+              },
+              {
+                "rps": 201241.45153934014,
+                "successRate": 1,
+                "totalRequests": 1006668,
+                "okRequests": 1006668,
+                "non2xx": 0,
+                "statusCodes": {
+                  "200": 1006668
+                },
+                "errors": {},
+                "latencyMs": {
+                  "min": 0.058125,
+                  "mean": 0.31738586119555917,
+                  "p50": 0.296291,
+                  "p95": 0.5640839999999999,
+                  "p99": 0.698542,
+                  "p999": 0.851125,
+                  "max": 3.044709
+                },
+                "responseThroughputBytesPerSec": 5031036.288483503,
+                "elapsedSec": 5.0022895
+              }
+            ]
+          }
+        }
+      },
+      "bun": {
+        "label": "Bun.serve",
+        "port": 4104,
+        "startupMs": [
+          12.691125000001193,
+          12.783834000001661,
+          12.092583000019658
+        ],
+        "peakRssMb": [
+          39.859375,
+          40.734375,
+          40.453125
+        ],
+        "finalRssMb": [
+          39.859375,
+          40.734375,
+          40.453125
+        ],
+        "scenarios": {
+          "post": {
+            "runs": [
+              {
+                "rps": 116933.24960556458,
+                "successRate": 1,
+                "totalRequests": 585163,
+                "okRequests": 585163,
+                "non2xx": 0,
+                "statusCodes": {
+                  "200": 585163
+                },
+                "errors": {},
+                "latencyMs": {
+                  "min": 0.106208,
+                  "mean": 0.5464409028390352,
+                  "p50": 0.5325409999999999,
+                  "p95": 0.8315,
+                  "p99": 1.1184999999999998,
+                  "p999": 1.3763340000000002,
+                  "max": 3.449958
+                },
+                "responseThroughputBytesPerSec": 2923331.240139114,
+                "elapsedSec": 5.004248167
+              },
+              {
+                "rps": 115585.07548019165,
+                "successRate": 1,
+                "totalRequests": 578301,
+                "okRequests": 578301,
+                "non2xx": 0,
+                "statusCodes": {
+                  "200": 578301
+                },
+                "errors": {},
+                "latencyMs": {
+                  "min": 0.107042,
+                  "mean": 0.5527855058749592,
+                  "p50": 0.5401250000000001,
+                  "p95": 0.823209,
+                  "p99": 1.130542,
+                  "p999": 1.427708,
+                  "max": 4.7835
+                },
+                "responseThroughputBytesPerSec": 2889626.8870047913,
+                "elapsedSec": 5.00324975
+              },
+              {
+                "rps": 119523.64911724493,
+                "successRate": 1,
+                "totalRequests": 597922,
+                "okRequests": 597922,
+                "non2xx": 0,
+                "statusCodes": {
+                  "200": 597922
+                },
+                "errors": {},
+                "latencyMs": {
+                  "min": 0.11412499999999999,
+                  "mean": 0.5346105816293607,
+                  "p50": 0.517667,
+                  "p95": 0.8322499999999999,
+                  "p99": 1.1098329999999998,
+                  "p999": 1.600583,
+                  "max": 6.855875
+                },
+                "responseThroughputBytesPerSec": 2988091.227931123,
+                "elapsedSec": 5.002541375
+              }
+            ]
+          },
+          "get": {
+            "runs": [
+              {
+                "rps": 126377.8739442937,
+                "successRate": 1,
+                "totalRequests": 632444,
+                "okRequests": 632444,
+                "non2xx": 0,
+                "statusCodes": {
+                  "200": 632444
+                },
+                "errors": {},
+                "latencyMs": {
+                  "min": 0.065375,
+                  "mean": 0.5056240952653546,
+                  "p50": 0.500083,
+                  "p95": 0.76325,
+                  "p99": 1.039959,
+                  "p999": 1.262542,
+                  "max": 4.305792
+                },
+                "responseThroughputBytesPerSec": 3159446.848607342,
+                "elapsedSec": 5.004388666
+              },
+              {
+                "rps": 123418.60048910251,
+                "successRate": 1,
+                "totalRequests": 617533,
+                "okRequests": 617533,
+                "non2xx": 0,
+                "statusCodes": {
+                  "200": 617533
+                },
+                "errors": {},
+                "latencyMs": {
+                  "min": 0.053209,
+                  "mean": 0.5176612127902618,
+                  "p50": 0.507375,
+                  "p95": 0.820459,
+                  "p99": 1.065084,
+                  "p999": 1.334333,
+                  "max": 4.799
+                },
+                "responseThroughputBytesPerSec": 3085465.0122275627,
+                "elapsedSec": 5.003565083
+              },
+              {
+                "rps": 131226.50488073818,
+                "successRate": 1,
+                "totalRequests": 656487,
+                "okRequests": 656487,
+                "non2xx": 0,
+                "statusCodes": {
+                  "200": 656487
+                },
+                "errors": {},
+                "latencyMs": {
+                  "min": 0.087208,
+                  "mean": 0.4869120286220474,
+                  "p50": 0.47920900000000005,
+                  "p95": 0.755125,
+                  "p99": 0.998083,
+                  "p999": 1.224625,
+                  "max": 5.212084
+                },
+                "responseThroughputBytesPerSec": 3280662.622018454,
+                "elapsedSec": 5.00270125
+              }
+            ]
+          }
+        }
+      },
+      "elysia": {
+        "label": "Elysia",
+        "port": 4102,
+        "startupMs": [
+          35.826082999999926,
+          43.69199999999546,
+          40.897833000009996
+        ],
+        "peakRssMb": [
+          61.15625,
+          59.34375,
+          58.890625
+        ],
+        "finalRssMb": [
+          61.15625,
+          59.34375,
+          58.84375
+        ],
+        "scenarios": {
+          "post": {
+            "runs": [
+              {
+                "rps": 111816.65509421298,
+                "successRate": 1,
+                "totalRequests": 559620,
+                "okRequests": 559620,
+                "non2xx": 0,
+                "statusCodes": {
+                  "200": 559620
+                },
+                "errors": {},
+                "latencyMs": {
+                  "min": 0.092125,
+                  "mean": 0.5714250005789747,
+                  "p50": 0.553917,
+                  "p95": 0.908333,
+                  "p99": 1.190041,
+                  "p999": 1.640375,
+                  "max": 3.489625
+                },
+                "responseThroughputBytesPerSec": 2795416.3773553246,
+                "elapsedSec": 5.004800041
+              },
+              {
+                "rps": 113400.67494916821,
+                "successRate": 1,
+                "totalRequests": 567340,
+                "okRequests": 567340,
+                "non2xx": 0,
+                "statusCodes": {
+                  "200": 567340
+                },
+                "errors": {},
+                "latencyMs": {
+                  "min": 0.112667,
+                  "mean": 0.5635192999312552,
+                  "p50": 0.547125,
+                  "p95": 0.857625,
+                  "p99": 1.169792,
+                  "p999": 1.562209,
+                  "max": 4.564541
+                },
+                "responseThroughputBytesPerSec": 2835016.873729205,
+                "elapsedSec": 5.002968459
+              },
+              {
+                "rps": 117016.46193652943,
+                "successRate": 1,
+                "totalRequests": 585389,
+                "okRequests": 585389,
+                "non2xx": 0,
+                "statusCodes": {
+                  "200": 585389
+                },
+                "errors": {},
+                "latencyMs": {
+                  "min": 0.109667,
+                  "mean": 0.5460960421565801,
+                  "p50": 0.532875,
+                  "p95": 0.848792,
+                  "p99": 1.140125,
+                  "p999": 1.47075,
+                  "max": 4.36275
+                },
+                "responseThroughputBytesPerSec": 2925411.548413236,
+                "elapsedSec": 5.002620916
+              }
+            ]
+          },
+          "get": {
+            "runs": [
+              {
+                "rps": 116226.92916645687,
+                "successRate": 1,
+                "totalRequests": 581693,
+                "okRequests": 581693,
+                "non2xx": 0,
+                "statusCodes": {
+                  "200": 581693
+                },
+                "errors": {},
+                "latencyMs": {
+                  "min": 0.101709,
+                  "mean": 0.5495846014925145,
+                  "p50": 0.502,
+                  "p95": 0.959584,
+                  "p99": 1.171834,
+                  "p999": 1.67625,
+                  "max": 4.192208
+                },
+                "responseThroughputBytesPerSec": 2905673.229161422,
+                "elapsedSec": 5.004804
+              },
+              {
+                "rps": 125008.01997147787,
+                "successRate": 1,
+                "totalRequests": 625432,
+                "okRequests": 625432,
+                "non2xx": 0,
+                "statusCodes": {
+                  "200": 625432
+                },
+                "errors": {},
+                "latencyMs": {
+                  "min": 0.12279200000000001,
+                  "mean": 0.511159877742104,
+                  "p50": 0.507083,
+                  "p95": 0.808834,
+                  "p99": 1.0679999999999998,
+                  "p999": 1.3833330000000001,
+                  "max": 3.776167
+                },
+                "responseThroughputBytesPerSec": 3125200.499286947,
+                "elapsedSec": 5.003135
+              },
+              {
+                "rps": 128499.36296593926,
+                "successRate": 1,
+                "totalRequests": 643055,
+                "okRequests": 643055,
+                "non2xx": 0,
+                "statusCodes": {
+                  "200": 643055
+                },
+                "errors": {},
+                "latencyMs": {
+                  "min": 0.100458,
+                  "mean": 0.49724640728710523,
+                  "p50": 0.49058299999999994,
+                  "p95": 0.791292,
+                  "p99": 1.034542,
+                  "p999": 1.326333,
+                  "max": 3.957584
+                },
+                "responseThroughputBytesPerSec": 3212484.0741484817,
+                "elapsedSec": 5.004343875
+              }
+            ]
+          }
+        }
+      },
+      "hono": {
+        "label": "Hono",
+        "port": 4103,
+        "startupMs": [
+          14.842375000000175,
+          14.115042000004905,
+          19.72537500000908
+        ],
+        "peakRssMb": [
+          52.46875,
+          50.46875,
+          49.4375
+        ],
+        "finalRssMb": [
+          52.46875,
+          50.46875,
+          49.4375
+        ],
+        "scenarios": {
+          "post": {
+            "runs": [
+              {
+                "rps": 104575.05108108209,
+                "successRate": 1,
+                "totalRequests": 523344,
+                "okRequests": 523344,
+                "non2xx": 0,
+                "statusCodes": {
+                  "200": 523344
+                },
+                "errors": {},
+                "latencyMs": {
+                  "min": 0.10725,
+                  "mean": 0.6110044278333298,
+                  "p50": 0.578375,
+                  "p95": 0.9940420000000001,
+                  "p99": 1.237959,
+                  "p999": 1.772459,
+                  "max": 8.478125
+                },
+                "responseThroughputBytesPerSec": 2614376.277027052,
+                "elapsedSec": 5.004482375
+              },
+              {
+                "rps": 112384.3872764946,
+                "successRate": 1,
+                "totalRequests": 562252,
+                "okRequests": 562252,
+                "non2xx": 0,
+                "statusCodes": {
+                  "200": 562252
+                },
+                "errors": {},
+                "latencyMs": {
+                  "min": 0.062042,
+                  "mean": 0.5685845413533491,
+                  "p50": 0.555875,
+                  "p95": 0.864875,
+                  "p99": 1.1672500000000001,
+                  "p999": 1.4875,
+                  "max": 4.474042
+                },
+                "responseThroughputBytesPerSec": 2809609.6819123654,
+                "elapsedSec": 5.002936917
+              },
+              {
+                "rps": 114145.18167485767,
+                "successRate": 1,
+                "totalRequests": 571046,
+                "okRequests": 571046,
+                "non2xx": 0,
+                "statusCodes": {
+                  "200": 571046
+                },
+                "errors": {},
+                "latencyMs": {
+                  "min": 0.088042,
+                  "mean": 0.5597861031475587,
+                  "p50": 0.545,
+                  "p95": 0.843667,
+                  "p99": 1.142334,
+                  "p999": 1.461959,
+                  "max": 4.880584000000001
+                },
+                "responseThroughputBytesPerSec": 2853629.5418714415,
+                "elapsedSec": 5.00280425
+              }
+            ]
+          },
+          "get": {
+            "runs": [
+              {
+                "rps": 121384.52862333323,
+                "successRate": 1,
+                "totalRequests": 607277,
+                "okRequests": 607277,
+                "non2xx": 0,
+                "statusCodes": {
+                  "200": 607277
+                },
+                "errors": {},
+                "latencyMs": {
+                  "min": 0.085958,
+                  "mean": 0.5263613781338548,
+                  "p50": 0.5116670000000001,
+                  "p95": 0.868958,
+                  "p99": 1.0816249999999998,
+                  "p999": 1.4047910000000001,
+                  "max": 5.6436660000000005
+                },
+                "responseThroughputBytesPerSec": 3034613.215583331,
+                "elapsedSec": 5.002919292
+              },
+              {
+                "rps": 128893.12241956772,
+                "successRate": 1,
+                "totalRequests": 644943,
+                "okRequests": 644943,
+                "non2xx": 0,
+                "statusCodes": {
+                  "200": 644943
+                },
+                "errors": {},
+                "latencyMs": {
+                  "min": 0.073166,
+                  "mean": 0.49569743876127453,
+                  "p50": 0.49208300000000005,
+                  "p95": 0.76225,
+                  "p99": 1.0295,
+                  "p999": 1.2825410000000002,
+                  "max": 3.7695
+                },
+                "responseThroughputBytesPerSec": 3222328.060489193,
+                "elapsedSec": 5.00370375
+              },
+              {
+                "rps": 130777.90664976276,
+                "successRate": 1,
+                "totalRequests": 654229,
+                "okRequests": 654229,
+                "non2xx": 0,
+                "statusCodes": {
+                  "200": 654229
+                },
+                "errors": {},
+                "latencyMs": {
+                  "min": 0.055791999999999994,
+                  "mean": 0.4885849315927523,
+                  "p50": 0.483625,
+                  "p95": 0.763459,
+                  "p99": 1.012,
+                  "p999": 1.249333,
+                  "max": 3.541583
+                },
+                "responseThroughputBytesPerSec": 3269447.666244069,
+                "elapsedSec": 5.00259575
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
