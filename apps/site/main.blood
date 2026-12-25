@@ -1,0 +1,33 @@
+/// Builds the website into `dist/`: `blood run site.main`, from the root of the repository.
+namespace site
+
+pub const OUT: str = "dist"
+priv const HERE: str = "apps/site"
+
+pub fn main() fails { std.sys.IoError, std.Malformed, Broken } {
+    provide { std.sys.Host } { build()? }
+}
+
+/// Writes the whole site into [[OUT]].
+pub fn build() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Broken } {
+    let readme = std.sys.Fs.read_text("README.md")?
+    let layout = template("layout")?
+    std.sys.Fs.make_dir_all("$OUT/guide")?
+    std.sys.write_text("$OUT/index.html", home(layout, template("home")?, readme)?)?
+    std.sys.write_text("$OUT/guide/index.html", guide(layout, template("guide")?, readme)?)?
+    copy_dir("$HERE/public", OUT)?
+    std.sys.Stdio.eprintln("built $OUT/")
+}
+
+fn template(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text("$HERE/templates/$name.html")?
+}
+
+fn copy_dir(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(to)?
+    for entry in std.sys.Fs.list(from)? {
+        let source = "$from/${entry.name}"
+        let target = "$to/${entry.name}"
+        if entry.kind == .Dir { copy_dir(source, target)? } else { std.sys.Fs.write(target, std.sys.Fs.read(source)?)? }
+    }
+}

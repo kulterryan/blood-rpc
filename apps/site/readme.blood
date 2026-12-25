@@ -1,0 +1,82 @@
+/// Reading the repository's README, so the site shows the same words and samples.
+namespace site
+
+priv const REPO: str = "https://github.com/kulterryan/blood-rpc"
+priv const FENCE: str = "```"
+
+/// A run of Markdown, or a code sample with its language.
+pub enum Block {
+    Prose(str),
+    Sample { lang: str, code: str },
+}
+
+pub fn blocks(markdown: str) -> Vec<Block> {
+    let out: Vec<Block> = []
+    let parts = "\n$markdown".split("\n$FENCE")
+    // Fences come in pairs, so every second part is code, with its language on the first line.
+    for i in 0..parts.len() {
+        if i % 2 == 0 {
+            out.push(.Prose(parts[i].clone()))
+        } else {
+            let end = parts[i].find("\n") ?? parts[i].len()
+            out.push(.Sample { lang: parts[i][..end].clone(), code: parts[i][end..].trim().clone() })
+        }
+    }
+    out
+}
+
+/// The code sample that contains `marker`.
+pub fn sample(readme: str, marker: str) -> str fails { Broken } {
+    for block in blocks(readme) {
+        if block is .Sample { code, .. } && code.contains(marker) { return code.clone() }
+    }
+    fail Broken { why: "README.md has no code sample with `$marker`" }
+}
+
+/// The one line of a sample that contains `marker`.
+pub fn sample_line(readme: str, marker: str) -> str fails { Broken } {
+    for line in sample(readme, marker)?.lines() {
+        if line.contains(marker) { return line.trim().clone() }
+    }
+    fail Broken { why: "README.md has no line with `$marker`" }
+}
+
+/// The README from its first sample to its closing rule: a table of contents and the text.
+pub fn render_guide(readme: str) -> (str, str) fails { Broken } {
+    let start = readme.find("## 🩸 First drop") ?? fail Broken { why: "README.md has no \"First drop\" section" }
+    let body = readme[start..]
+    let end = body.find("\n---\n") ?? fail Broken { why: "README.md has no closing `---`" }
+    let toc = ""
+    let article = ""
+    for block in blocks(body[..end]) {
+        match block {
+            .Sample { lang, code } => {
+                article.push("<div class=\"code\">")
+                article.push(highlight(code, lang))
+                article.push("</div>\n")
+            }
+            .Prose(text) => {
+                for line in text.lines() {
+                    if line.starts_with("## ") { toc.push(toc_entry(md.to_html(line))) }
+                }
+                let html = md.to_html(text.replace("](examples/", "]($REPO/blob/main/examples/"))
+                article.push(html
+                    .replace("<table>", "<div class=\"scroll\" tabindex=\"0\"><table>")
+                    .replace("</table>", "</table></div>")
+                    .replace("<blockquote>\n<p>[!WARNING]\n", "<aside class=\"warning\"><p>")
+                    .replace("</blockquote>", "</aside>"))
+            }
+        }
+    }
+    (toc, article)
+}
+
+/// `<h2 id="install">💉 Install</h2>` as a link to it, without the emoji.
+priv fn toc_entry(heading: str) -> str {
+    let link = heading.trim().replace("<h2 id=\"", "<li><a href=\"#").replace("</h2>", "</a></li>\n")
+    let open = link.find("\">") ?? return link
+    let text = link[open + 2..]
+    if text.is_empty() || text.byte(0) < 128 { return link }
+    let space = text.find(" ") ?? return link
+    "${link[..open + 2]}${text[space + 1..]}"
+}

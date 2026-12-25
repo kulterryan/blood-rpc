@@ -1,0 +1,114 @@
+<section class="hero">
+  <div class="wrap">
+    <div class="pitch">
+      <h1>Typed RPC that runs in your veins.</h1>
+      <p>A small RPC framework for <a href="https://blood-lang.org">Blood</a>, in the spirit of <a href="https://elysiajs.com">Elysia</a>. One type. Server and client. Same bloodline.</p>
+      <div class="actions">
+        <a class="button" href="guide/#install">Install v0.1.0</a>
+        <a class="button quiet" href="https://github.com/kulterryan/blood-rpc">View on GitHub</a>
+      </div>
+    </div>
+    <!-- One procedure hangs as a blood bag and feeds both sides. -->
+    <div class="circulation" role="group" aria-label="One procedure, greet, shared by the server and the client">
+      <div class="bag">
+        <svg class="fluid" viewBox="0 0 400 300" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M0 40C60 22 120 22 200 40S340 58 400 40V300H0Z"/>
+        </svg>
+        <dl class="label">
+          <div class="name"><dt>const</dt><dd>GREET</dd></div>
+          <div><dt>Name</dt><dd>greet</dd></div>
+          <div><dt>Kind</dt><dd>query</dd></div>
+          <div><dt>Takes</dt><dd>Hello</dd></div>
+          <div><dt>Gives</dt><dd>str</dd></div>
+        </dl>
+      </div>
+      <svg class="tubes" viewBox="0 0 560 110" aria-hidden="true">
+        <path id="tube-server" d="M250 0V28C250 72 130 40 130 110"/>
+        <path id="tube-client" d="M310 0V28C310 72 430 40 430 110"/>
+        <circle class="drop" r="4.500"><animateMotion dur="2.600s" repeatCount="indefinite"><mpath href="#tube-server"/></animateMotion></circle>
+        <circle class="drop" r="4.500"><animateMotion dur="2.600s" begin="-1.300s" repeatCount="indefinite"><mpath href="#tube-client"/></animateMotion></circle>
+      </svg>
+      <div class="ends">
+        <div class="end"><h2>Server</h2>{{greet_server}}</div>
+        <div class="end"><h2>Client</h2>{{greet_client}}</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="wrap split program">
+  <div>
+    <h2>First drop</h2>
+    <p>This is the whole server. <code>GREET</code> is a <code>const</code> that holds a name, an input type and an output type. The server answers it and the client calls it, so they can't disagree.</p>
+    <p>Nothing is generated. Change <code>Hello</code> and the Blood compiler shows you every handler and call that no longer fits.</p>
+    <figure class="code wraps"><figcaption>Call it from anywhere</figcaption>{{curl}}</figure>
+  </div>
+  <figure class="code"><figcaption>main.blood</figcaption>{{program}}</figure>
+</section>
+
+<section class="screening">
+  <div class="wrap">
+    <div class="split intro">
+      <div>
+        <h2>Screened before transfusion</h2>
+        <p>The type system is the validator. Put the rule on the type, and bad input is turned away before your handler runs.</p>
+      </div>
+      <figure class="code"><figcaption>The rule</figcaption>{{rule}}</figure>
+    </div>
+    <!-- Recorded from `blood run todo.main`. Record them again if rpc's messages change. -->
+    <div class="scroll" tabindex="0" role="region" aria-label="Screening results">
+      <table>
+        <caption>Four samples sent to <code>todos.add</code> in the todo example, and what it said</caption>
+        <thead><tr><th>Sample</th><th>Result</th><th>Answer</th></tr></thead>
+        <tbody>
+          <tr><td><code>{"title": "buy milk"}</code></td><td><span class="result match">Match 200</span></td><td><code>{"id":1,"title":"buy milk","done":false}</code></td></tr>
+          <tr><td><code>{"title": ""}</code></td><td><span class="result reject">Rejected 422</span></td><td><code>field `title`: expected Title, found Str at byte 9</code></td></tr>
+          <tr><td><code>{"title": 42}</code></td><td><span class="result reject">Rejected 422</span></td><td><code>field `title`: expected str, found Number at byte 9</code></td></tr>
+          <tr><td><code>{}</code></td><td><span class="result reject">Rejected 422</span></td><td><code>field `title`: expected Title, found Missing at byte 0</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="wrap split lab">
+  <div>
+    <h2>Lab tests need no socket</h2>
+    <p>Provide <code>http.Call.Loopback</code> and the same client runs against your app in memory.</p>
+    <p>Failures keep their type too. What a handler raises with <code>fail rpc.not_found(..)</code> is the same <code>rpc.Error</code> the caller gets back, code and message included.</p>
+  </div>
+  <div class="stack">
+    <figure class="code wraps"><figcaption>The handler</figcaption>{{handler}}</figure>
+    <figure class="code"><figcaption>The test</figcaption>{{lab_test}}</figure>
+  </div>
+</section>
+
+<section class="wrap donor">
+  <h2>Universal donor</h2>
+  <p>Blood clients share the <code>const</code>. Everything else gets plain HTTP and JSON, described by an OpenAPI 3.1 document that the server writes itself.</p>
+  <dl class="routes">
+    <div><dt><b>GET</b> /openapi.json</dt><dd>The whole API, ready for the OpenAPI tools of your language.</dd></div>
+    <div><dt><b>POST</b> /rpc/{name}</dt><dd>Calls a procedure. The JSON body is its input.</dd></div>
+    <div><dt><b>GET</b> /rpc/{name}?input={json}</dt><dd>Calls a query. Mutations refuse <code>GET</code>.</dd></div>
+    <div><dt><b>POST</b> /rpc</dt><dd>Calls up to 100 procedures in one request.</dd></div>
+  </dl>
+</section>
+
+<section class="consent">
+  <div class="wrap split">
+    <div>
+      <h2>Before you bleed</h2>
+      <p>Read the side effects first. This is v0.1.0 of a framework for a language that is itself early pre-alpha.</p>
+      <div class="actions">
+        <a class="button" href="guide/#install">Read the install steps</a>
+        <a class="button quiet" href="https://github.com/kulterryan/blood-rpc/tree/main/examples/todo">See the todo example</a>
+      </div>
+    </div>
+    <ul>
+      <li>You need Blood 0.0.22 or later.</li>
+      <li>A runtime trap in a handler, such as an index out of bounds, stops the whole server.</li>
+      <li>There's no streaming and no subscriptions yet.</li>
+      <li>Blood asks you to approve what the package may touch. The guide has the exact grants.</li>
+    </ul>
+  </div>
+</section>

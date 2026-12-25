@@ -1,0 +1,11 @@
+Package {
+    name: "site"
+    version: "0.1.0"
+    entry: "site.main"
+    deps: [
+        Dep { name: "md", source: .Blood, caps: [] }
+        Dep { name: "syntax", source: .Blood, caps: [] }
+        Dep { name: "rpc", source: .Path { path: "../../rpc" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}
