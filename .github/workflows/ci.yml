@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Blood ${{ matrix.blood }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, blood: 0.0.22 }
+          - { os: macos-15, blood: 0.0.22 }
+          # Shows early when a new Blood release breaks something.
+          - { os: ubuntu-24.04, blood: latest }
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Blood
+        run: |
+          curl -fsSLO --output-dir "$RUNNER_TEMP" https://github.com/anomalyco/blood/raw/v0.0.22/tools/install/install.sh
+          sh "$RUNNER_TEMP/install.sh" --version ${{ matrix.blood }}
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Use the http package of this Blood version
+        if: matrix.blood == 'latest'
+        run: blood pkg update
+
+      - run: blood --version
+      - run: blood check
+      - run: blood test
+
+      - name: Call the example server
+        run: |
+          blood build todo.main -o "$RUNNER_TEMP/todo"
+          "$RUNNER_TEMP/todo" &
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:7373/openapi.json -o /dev/null
+          blood run todo.client.main | grep "done buy milk"
+          kill %1
