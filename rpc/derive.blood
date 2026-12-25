@@ -1,0 +1,103 @@
+/// The compile-time function behind `@derive(rpc.Type)`.
+namespace rpc
+
+@derive(Copy)
+priv struct Uses {
+    priv object: std.meta.Def,
+    priv union: std.meta.Def,
+    priv case: std.meta.Def,
+    priv field: std.meta.Def,
+}
+
+priv fn refuse(field: str, move reason: str) -> std.meta.Refused {
+    std.meta.Refused { field: field.clone(), reason }
+}
+
+/// The JSON name of a field: `@std.Json(rename: "..")`, or its own name. Any other attribute would
+/// make the schema disagree with the JSON, so it's refused.
+priv fn wire_name(name: str, attrs: Vec<std.meta.AttrArg>) -> str fails { std.meta.Refused } {
+    let out = name.clone()
+    for a in attrs {
+        match a.key {
+            "rename" => {
+                if a.value is .Str(v) { out = v.clone() }
+            }
+            "omit_empty" => {}
+            _ => fail refuse(name, "`rpc.Type` doesn't support `@std.Json(${a.key})`; write `impl rpc.Type` by hand"),
+        }
+    }
+    out
+}
+
+priv fn list(mut b: std.meta.Builder, exprs: Vec<std.meta.Expr>) -> std.meta.Expr {
+    let items: Vec<std.meta.ListItem> = [.Value { expr } for expr in exprs]
+    std.meta.push_expr(mut b, .List { items, clause: .None })
+}
+
+priv fn field_exprs(
+    mut b: std.meta.Builder,
+    s: std.meta.Schema,
+    uses: Uses,
+    fields: Vec<std.meta.Field>,
+) -> std.meta.Expr fails { std.meta.Refused } {
+    let out: Vec<std.meta.Expr> = []
+    for f in fields {
+        let name = std.meta.str_lit(mut b, wire_name(f.name, f.attrs)?)
+        let doc = std.meta.str_lit(mut b, f.doc.trim())
+        let (ty, rule_text) = match f.refined {
+            .Some(r) => (r.base, if r.rule.is_empty() { r.name.clone() } else { r.rule.clone() }),
+            .None => (f.ty, ""),
+        }
+        let rule = std.meta.str_lit(mut b, rule_text)
+        let has_default = std.meta.bool_lit(mut b, !(f.default is .Required))
+        let tr = s.trait_def
+        let field = uses.field
+        out.push(quote { $field($name, $doc, $rule, $has_default, $tr.schema::<$(ty)>()) })
+    }
+    list(mut b, out)
+}
+
+/// The deriver of [[Type]].
+@budget(max_steps: 2000000)
+pub fn derive_type(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        let uses = Uses {
+            object: std.meta.declared_use(s, "rpc.internal.object")?,
+            union: std.meta.declared_use(s, "rpc.internal.union")?,
+            case: std.meta.declared_use(s, "rpc.internal.case")?,
+            field: std.meta.declared_use(s, "rpc.internal.field")?,
+        }
+        let info = std.meta.def_info(s, s.target)
+        for a in std.meta.def_attrs(s, s.target) {
+            if a.key != "deny_unknown_fields" {
+                fail refuse("", "`rpc.Type` doesn't support `@std.Json(${a.key})` on a type; write `impl rpc.Type` by hand")
+            }
+        }
+        let b = std.meta.builder(s)
+        let name = std.meta.str_lit(mut b, info.name)
+        let doc = std.meta.str_lit(mut b, info.doc.trim())
+        let body = match info.shape {
+            .Struct { fields, .. } => {
+                let list = field_exprs(mut b, s, uses, fields)?
+                let object = uses.object
+                quote { $object($name, $doc, $list) }
+            }
+            .Enum { variants, .. } => {
+                let cases: Vec<std.meta.Expr> = []
+                for v in variants {
+                    let vname = std.meta.str_lit(mut b, wire_name(v.name, v.attrs)?)
+                    let vfields = field_exprs(mut b, s, uses, v.fields)?
+                    let case = uses.case
+                    cases.push(quote { $case($vname, $vfields) })
+                }
+                let all = list(mut b, cases)
+                let union = uses.union
+                quote { $union($name, $doc, $all) }
+            }
+            _ => fail refuse("", "`rpc.Type` works on a struct or an enum"),
+        }
+        std.meta.emit_one(b, "schema", .Default, body)
+    } catch {
+        std.meta.Refused { field, reason } => .Refuse { field, reason },
+    }
+}

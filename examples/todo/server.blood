@@ -1,0 +1,44 @@
+/// The server: `blood run todo.main`.
+namespace todo
+
+pub layer App.Live(move admin_token: str): rpc.App needs { Store } {
+    fn routes(mut r: rpc.Router, req: http.Request) fails { rpc.Error } {
+        todos(mut r)?
+        if r.calls("admin.") { require_token(req, admin_token)? }
+        r.on(CLEAR) { _ =>
+            Store.clear()
+            rpc.Empty {}
+        }?
+    }
+}
+
+/// A group of procedures is a function.
+fn todos(mut r: rpc.Router) needs { Store } fails { rpc.Error } {
+    r.on(LIST) { input =>
+        let all = Store.list()
+        match input.done {
+            .Some(done) => all.filter { t => t.done == done },
+            .None => all,
+        }
+    }?
+    r.on(GET) { input => Store.find(input.id) ?? fail no_todo(input.id) }?
+    r.on(ADD) { input => Store.add(input.title) }?
+    r.on(FINISH) { input => Store.finish(input.id) ?? fail no_todo(input.id) }?
+}
+
+fn no_todo(id: u64) -> rpc.Error { rpc.not_found("no todo $id") }
+
+fn require_token(req: http.Request, token: str) fails { rpc.Error } {
+    let given = req.bearer() ?? fail rpc.unauthorized("send the admin token")
+    if !std.crypto.ct_eq(given, token) { fail rpc.forbidden("that's not the admin token") }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host } {
+        // "secret" is only for trying the example out.
+        let token = std.sys.Env.var("ADMIN_TOKEN") ?? "secret"
+        provide { Store.Memory, App.Live(move token), rpc.Http.Cors(["*"]) } {
+            rpc.serve(7373)?
+        }
+    }
+}

@@ -1,0 +1,38 @@
+namespace rpc.schema_tests
+
+type Percent = u64 where self <= 100
+type Title = str where self.len() > 0
+
+/// A thing to do.
+@derive(std.Json, rpc.Type)
+priv struct Todo {
+    /// Its number.
+    id: u64,
+    title: Title,
+    @std.Json(rename: "isDone")
+    done: bool = false,
+    percent: Percent = 0,
+    note: Option<str>,
+}
+
+@derive(std.Json, rpc.Type)
+priv enum Event { Cleared, Added { id: u64 } }
+
+test "a struct describes its fields, their rules and their docs" {
+    let .Object { name, doc, fields } = Todo.schema() else { fail NotFound {} }
+    assert name == "Todo"
+    assert doc == "A thing to do."
+    assert fields.len() == 5
+    assert fields[0] == rpc.Field { name: "id", schema: .Int, required: true, doc: "Its number." }
+    assert fields[1] == rpc.Field { name: "title", schema: .Str, required: true, rule: "Title" }
+    assert fields[2] == rpc.Field { name: "isDone", schema: .Bool, required: false }
+    assert fields[3] == rpc.Field { name: "percent", schema: .Int, required: false, rule: "self <= 100" }
+    assert fields[4] == rpc.Field { name: "note", schema: .Optional { item: [.Str] }, required: false }
+}
+
+test "an enum describes its cases" {
+    let .Union { cases, .. } = Event.schema() else { fail NotFound {} }
+    assert cases.len() == 2
+    assert cases[0] == rpc.Case { name: "Cleared", fields: [] }
+    assert cases[1].fields[0].name == "id"
+}

@@ -1,0 +1,140 @@
+/// Serving an [[App]] over HTTP.
+///
+/// | Request | Answer |
+/// |---|---|
+/// | `POST /rpc/{name}` | calls a procedure; the JSON body is its input |
+/// | `GET /rpc/{name}?input={json}` | calls a query |
+/// | `POST /rpc` | calls several: `[{"name": "..", "input": ..}]` |
+/// | `GET /openapi.json` | describes the API ([[openapi]]) |
+namespace rpc
+
+/// The most calls one batch may hold.
+pub const MAX_BATCH: u64 = 100
+
+priv const ROUTE_CALL: u32 = 1
+priv const ROUTE_BATCH: u32 = 2
+priv const ROUTE_QUERY: u32 = 3
+priv const ROUTE_OPENAPI: u32 = 4
+
+/// One call of a batch.
+@derive(std.Json)
+priv struct BatchCall {
+    priv name: str,
+    priv input: Option<std.json.Value> = .None,
+}
+
+/// The [[App]] as an `http.App`, with no cross-origin access.
+pub layer rpc.Http: http.App needs { App } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_routes(mut b)? }
+    fn handle(mut req: http.Request) -> http.Response { respond(req) }
+}
+
+/// [[rpc.Http]] for browsers on other origins: `rpc.Http.Cors(["https://app.example.com"])`, or
+/// `["*"]` for a public API.
+pub layer rpc.Http.Cors(move origins: Vec<str>): http.App needs { App } {
+    let cors: http.CorsConfig = cors_config(move origins)
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_routes(mut b)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        if req.cors_preflight(cors) is .Some(answer) { return answer }
+        let answer = respond(req)
+        req.apply_cors(mut answer, cors)
+        answer
+    }
+}
+
+/// Serves the app on `127.0.0.1:port` until Ctrl-C or a termination signal. Calls still running
+/// then get a few seconds to finish. Once the port is open it prints the address to stderr.
+pub fn serve(port: u16) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError, http.RouteConflict } {
+    serve_on(http.LOOPBACK, port)?
+}
+
+/// [[serve]] on another address. `http.ANY_ADDR` accepts connections from other machines, which a
+/// container needs.
+pub fn serve_on(addr: u32, port: u16) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError, http.RouteConflict } {
+    let listener = http.listen_on(addr, port)?
+    defer { std.sys.Net.close(move listener) ?? () }
+    std.sys.Stdio.eprintln("listening on http://${if addr == http.LOOPBACK { "127.0.0.1" } else { "0.0.0.0" }}:$port")
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer signals.close() ?? ()
+    http.serve_on_signals(listener, signals, http.ServeOptions {}, { _ => .Continue })?
+}
+
+priv fn cors_config(move origins: Vec<str>) -> http.CorsConfig {
+    http.CorsConfig {
+        allow_origins: origins,
+        allow_methods: "GET, POST",
+        allow_headers: "Authorization, Content-Type",
+        max_age_secs: .Some(600),
+    }
+}
+
+/// Adds the routes, and refuses an app whose contract is broken before the server starts.
+priv fn add_routes(mut b: http.RouterBuilder) needs { App } fails { http.RouteConflict } {
+    let _ = try { contract()? } catch { e => fail .InvalidPattern { index: 0, path: "/rpc", reason: e.message.clone() } }
+    b.add(.Post, "/rpc", ROUTE_BATCH)?
+    b.add(.Post, "/rpc/{name}", ROUTE_CALL)?
+    b.add(.Get, "/rpc/{name}", ROUTE_QUERY)?
+    b.add(.Get, "/openapi.json", ROUTE_OPENAPI)?
+}
+
+priv fn respond(req: http.Request) -> http.Response needs { App } {
+    if http.unmatched_response(req) is .Some(answer) { return answer.into_json_error() }
+    try {
+        let json = match req.route_id {
+            ROUTE_BATCH => answer_batch(req)?,
+            ROUTE_OPENAPI => openapi(contract()?, "API"),
+            _ => answer_call(req)?,
+        }
+        http.Response.text(200, json).with_content_type("application/json")
+    } catch {
+        e => http.Response.json(e.code.status(), Failure { error: e }),
+    }
+}
+
+priv fn answer_call(req: http.Request) -> str needs { App } fails { Error } {
+    let name = req.param(0) ?? fail bad_request("the procedure's name isn't valid text")
+    if req.method() is .Get {
+        let query = std.bytes.to_str(req.query()) ?? fail bad_request("the query isn't UTF-8")
+        let input = try { std.url.query_param(query, "input")? } catch {
+            NotFound {} => ""
+            std.Malformed { .. } => fail bad_request("`input` isn't valid URL-encoded text")
+        }
+        return dispatch(req, name, input, true)?
+    }
+    dispatch(req, name, json_body(req)?)?
+}
+
+priv fn answer_batch(req: http.Request) -> str needs { App } fails { Error } {
+    let text = json_body(req)?
+    let calls = try { std.json.decode<Vec<BatchCall>>(text)? } catch { bad => fail bad_request(explain(bad)) }
+    if calls.len() > MAX_BATCH { fail bad_request("a batch holds at most $MAX_BATCH calls") }
+    let out = "["
+    for i in 0..calls.len() {
+        if i > 0 { out.push(",") }
+        let input = match calls[i].input {
+            .Some(v) => v.encode()
+            .None => ""
+        }
+        try {
+            let answer = dispatch(req, calls[i].name, input)?
+            out.push("{\"data\":")
+            out.push(answer)
+            out.push("}")
+        } catch {
+            e => out.push(std.json.encode(Failure { error: e })),
+        }
+    }
+    out.push("]")
+    out
+}
+
+/// The body as text. Only `application/json` is accepted: a browser must then ask before it sends
+/// one from another origin, so other sites can't call mutations with a visitor's cookies.
+priv fn json_body(req: http.Request) -> str fails { Error } {
+    let kind = req.header("Content-Type") ?? ""
+    let media = kind.split(";")[0].trim()
+    if !std.bytes.eq_ignore_ascii_case(media, 0, media.len(), "application/json") {
+        fail bad_request("send the input as JSON, with `Content-Type: application/json`")
+    }
+    std.bytes.to_str(req.body_bytes()) ?? fail bad_request("the body isn't UTF-8")
+}

@@ -1,0 +1,162 @@
+namespace rpc.openapi_tests
+
+type Title = str where self.len() > 0
+
+/// A thing to do.
+@derive(std.Json, rpc.Type)
+priv struct Todo {
+    /// Its number.
+    id: u64,
+    title: Title,
+    done: bool = false,
+    note: Option<str>,
+    tags: Vec<str>,
+}
+
+@derive(std.Json, rpc.Type)
+priv enum Event { Cleared, Added { todo: Todo, at: f64 } }
+
+priv fn ep(name: str, doc: str, input: rpc.Schema, output: rpc.Schema) -> rpc.Endpoint {
+    rpc.Endpoint { name: name.clone(), kind: .Query, doc: doc.clone(), input: input.clone(), output: output.clone() }
+}
+
+priv fn fld(name: str, schema: rpc.Schema, required: bool) -> rpc.Field {
+    rpc.Field { name: name.clone(), schema: schema.clone(), required }
+}
+
+priv fn object(name: str, doc: str, fields: Vec<rpc.Field>) -> rpc.Schema {
+    rpc.Schema.Object { name: name.clone(), doc: doc.clone(), fields: fields.clone() }
+}
+
+priv fn at(path: [str], more: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in path { out.push(p.clone()) }
+    for m in more { out.push(m.clone()) }
+    out
+}
+
+/// The JSON at `path` of the document, compact; `#n` indexes an array. Starts with `!` if absent.
+priv fn pick(text: str, path: [str]) -> str {
+    let cur = try { std.json.Value.parse(text)? } catch { bad => return "!invalid JSON: ${bad.format()}" }
+    for key in path {
+        let next = if key.starts_with("#") {
+            cur.at_view(std.num.parse_u64(key[1..]) ?? 0)
+        } else {
+            cur.get_view(key)
+        }
+        match next {
+            .Some(v) => { cur = v.to_owned() }
+            .None => return "!missing $key",
+        }
+    }
+    cur.encode()
+}
+
+test "every procedure is one POST with its name, tag, summary and a shared error response" {
+    let es: Vec<rpc.Endpoint> = [
+        ep("todos.add", "Adds one.", Todo.schema(), Event.schema()),
+        ep("ping", "", rpc.Empty.schema(), rpc.Empty.schema()),
+    ]
+    let doc = rpc.openapi(es, "Todos")
+    assert pick(doc, ["openapi"]) == "\"3.1.0\""
+    assert pick(doc, ["info", "title"]) == "\"Todos\""
+    let add = ["paths", "/rpc/todos.add", "post"]
+    assert pick(doc, at(add, ["operationId"])) == "\"todos.add\""
+    assert pick(doc, at(add, ["tags"])) == "[\"todos\"]"
+    assert pick(doc, at(add, ["summary"])) == "\"Adds one.\""
+    assert pick(doc, at(add, ["requestBody", "content", "application/json", "schema"])) == "{\"$$ref\":\"#/components/schemas/Todo\"}"
+    assert pick(doc, at(add, ["responses", "200", "content", "application/json", "schema"])) == "{\"$$ref\":\"#/components/schemas/Event\"}"
+    assert pick(doc, at(add, ["responses", "default"])) == "{\"$$ref\":\"#/components/responses/Error\"}"
+    // No doc: the name is the summary. No dot: the name is the tag.
+    assert pick(doc, ["paths", "/rpc/ping", "post", "summary"]) == "\"ping\""
+    assert pick(doc, ["paths", "/rpc/ping", "post", "tags"]) == "[\"ping\"]"
+    let code = ["components", "schemas", "RpcError", "properties", "error", "properties", "code", "enum"]
+    assert pick(doc, at(code, ["#0"])) == "\"bad_request\""
+    assert pick(doc, at(code, ["#8"])) == "\"unavailable\""
+}
+
+test "only required fields are listed as required; docs, rules and Option show up in the schema" {
+    let doc = rpc.openapi([ep("add", "", Todo.schema(), .Any)], "T")
+    let todo = ["components", "schemas", "Todo"]
+    assert pick(doc, at(todo, ["required"])) == "[\"id\",\"title\",\"tags\"]"
+    assert pick(doc, at(todo, ["description"])) == "\"A thing to do.\""
+    assert pick(doc, at(todo, ["properties", "id"])) == "{\"type\":\"integer\",\"description\":\"Its number.\"}"
+    assert pick(doc, at(todo, ["properties", "title"])) == "{\"type\":\"string\",\"description\":\"Rule: `Title`\"}"
+    assert pick(doc, at(todo, ["properties", "done"])) == "{\"type\":\"boolean\"}"
+    assert pick(doc, at(todo, ["properties", "note"])) == "{\"anyOf\":[{\"type\":\"string\"},{\"type\":\"null\"}]}"
+    assert pick(doc, ["paths", "/rpc/add", "post", "responses", "200", "content", "application/json", "schema"]) == "{}"
+}
+
+test "an enum is a choice of its unit cases and single-key objects" {
+    let doc = rpc.openapi([ep("e", "", Event.schema(), .Any)], "T")
+    let one = ["components", "schemas", "Event", "oneOf"]
+    assert pick(doc, at(one, ["#0"])) == "{\"type\":\"string\",\"const\":\"Cleared\"}"
+    assert pick(doc, at(one, ["#1", "required"])) == "[\"Added\"]"
+    assert pick(doc, at(one, ["#1", "properties", "Added", "required"])) == "[\"todo\",\"at\"]"
+    assert pick(doc, at(one, ["#1", "properties", "Added", "properties", "todo"])) == "{\"$$ref\":\"#/components/schemas/Todo\"}"
+    assert pick(doc, at(one, ["#1", "properties", "Added", "properties", "at"])) == "{\"type\":\"number\"}"
+}
+
+test "lists, dicts and options nest, and named types inside are declared once" {
+    let inner = rpc.Schema.Optional { item: [Todo.schema()] }
+    let nested = rpc.Schema.List { item: [rpc.Schema.Dict { item: [inner] }] }
+    let doc = rpc.openapi([ep("a", "", nested, Todo.schema()), ep("b", "", Todo.schema(), nested)], "T")
+    let body = ["paths", "/rpc/a", "post", "requestBody", "content", "application/json", "schema"]
+    assert pick(doc, body) == "{\"type\":\"array\",\"items\":{\"type\":\"object\",\"additionalProperties\":{\"anyOf\":[{\"$$ref\":\"#/components/schemas/Todo\"},{\"type\":\"null\"}]}}}"
+    assert pick(doc, ["components", "schemas", "Todo"]).starts_with("{")
+    assert pick(doc, ["components", "schemas", "Todo2"]).starts_with("!")
+}
+
+test "an empty struct is declared and takes no properties" {
+    let doc = rpc.openapi([ep("ping", "", rpc.Empty.schema(), rpc.Empty.schema())], "T")
+    let empty = pick(doc, ["components", "schemas", "Empty"])
+    assert empty.starts_with("{\"type\":\"object\",\"additionalProperties\":false")
+    assert !empty.contains("\"properties\"")
+}
+
+test "different types with one name are kept apart and the same type is not duplicated" {
+    let a = object("Todo", "", [fld("id", .Int, true)])
+    let b = object("Todo", "", [fld("title", .Str, true)])
+    let c = object("Todo", "", [fld("slug", .Str, false)])
+    let es: Vec<rpc.Endpoint> = [ep("one", "", a, b), ep("two", "", b, c), ep("three", "", a, .Any)]
+    let doc = rpc.openapi(es, "T")
+    let schemas = ["components", "schemas"]
+    assert pick(doc, at(schemas, ["Todo", "required"])) == "[\"id\"]"
+    assert pick(doc, at(schemas, ["Todo2", "required"])) == "[\"title\"]"
+    assert pick(doc, at(schemas, ["Todo3", "properties", "slug"])) == "{\"type\":\"string\"}"
+    assert pick(doc, at(schemas, ["Todo4"])).starts_with("!")
+    let ref = "{\"$$ref\":\"#/components/schemas/"
+    let out = ["responses", "200", "content", "application/json", "schema"]
+    assert pick(doc, at(["paths", "/rpc/one", "post"], out)) == "${ref}Todo2\"}"
+    assert pick(doc, ["paths", "/rpc/two", "post", "requestBody", "content", "application/json", "schema"]) == "${ref}Todo2\"}"
+    assert pick(doc, at(["paths", "/rpc/two", "post"], out)) == "${ref}Todo3\"}"
+    assert pick(doc, ["paths", "/rpc/three", "post", "requestBody", "content", "application/json", "schema"]) == "${ref}Todo\"}"
+}
+
+test "a type can't take the name of the error body, nor a name components can't hold" {
+    let a = object("RpcError", "", [fld("x", .Int, true)])
+    let b = object("my type", "", [])
+    let c = object("3d", "", [])
+    let doc = rpc.openapi([ep("p", "", a, b), ep("q", "", c, .Any)], "T")
+    assert pick(doc, ["components", "schemas", "RpcError2", "required"]) == "[\"x\"]"
+    assert pick(doc, ["components", "schemas", "RpcError", "required"]) == "[\"error\"]"
+    assert pick(doc, ["components", "schemas", "my_type"]).starts_with("{")
+    assert pick(doc, ["components", "schemas", "3d"]).starts_with("{")
+}
+
+test "quotes, backslashes, newlines and unicode in docs, titles and names survive as valid JSON" {
+    let nasty = "say \"hi\" \\ now\nthen\ttab \u{e9} */ <!-- $$x"
+    let t = object("Odd", nasty, [rpc.Field { name: "a\"b\\c", schema: .Str, required: true, doc: nasty.clone(), rule: "self != \"\"" }])
+    let doc = rpc.openapi([ep("odd.proc", nasty, t, .Any)], nasty)
+    assert (pick(doc, ["info", "title"])) == std.json.encode(nasty)
+    assert pick(doc, ["paths", "/rpc/odd.proc", "post", "summary"]) == std.json.encode(nasty)
+    assert pick(doc, ["components", "schemas", "Odd", "description"]) == std.json.encode(nasty)
+    let prop = pick(doc, ["components", "schemas", "Odd", "properties", "a\"b\\c", "description"])
+    assert prop == std.json.encode("${nasty}\n\nRule: `self != \"\"`")
+}
+
+test "no procedures is still a document" {
+    let doc = rpc.openapi([], "Empty")
+    assert pick(doc, ["paths"]) == "{}"
+    assert pick(doc, ["components", "schemas", "RpcError", "type"]) == "\"object\""
+}

@@ -2,4 +2,117 @@
 
 # blood-rpc
 
-Created in [T3 Code](https://t3.codes).
+A small, typed RPC framework for [Blood](https://blood-lang.org), in the spirit of [Elysia](https://elysiajs.com).
+
+```blood
+namespace hello
+
+@derive(std.Json, rpc.Type)
+struct Hello { name: str }
+
+const GREET: rpc.Proc<Hello, str> = rpc.query("greet")
+
+layer App.Live: rpc.App {
+    fn routes(mut r: rpc.Router, req: http.Request) fails { rpc.Error } {
+        r.on(GREET) { who => "hi ${who.name}" }?
+    }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, App.Live, rpc.Http } { rpc.serve(7373)? }
+}
+```
+
+```sh
+$ curl --json '{"name": "ada"}' http://127.0.0.1:7373/rpc/greet
+"hi ada"
+```
+
+- **Types from end to end.** A procedure is a `const`. The server answers it and the client calls it, so they can't disagree, and nothing is generated.
+- **Validation is the type system.** `type Title = str where self.len() > 0` is checked before your handler runs.
+- **Handlers are plain closures.** They can capture variables, use services and `fail`.
+- **Tests need no socket.** The same client runs against the app in memory.
+- **OpenAPI for everyone else**, at `/openapi.json`.
+
+> [!WARNING]
+> Blood is early pre-alpha, and so is this. Don't use it in production.
+
+## Try the example
+
+[`examples/todo`](examples/todo) is a todo server with validation, a token guard, a client and tests. With Blood 0.0.22 or later on your `PATH`:
+
+```sh
+blood test
+blood run todo.main          # the server
+blood run todo.client.main   # in another terminal
+```
+
+## Procedures
+
+Put the types and procedures in a file that server and clients share:
+
+```blood
+type Title = str where self.len() >= 1 && self.len() <= 100
+
+@derive(std.Json, rpc.Type)
+struct NewTodo { title: Title }
+
+const LIST: rpc.Proc<rpc.Empty, Vec<Todo>> = rpc.query("todos.list", "Lists the todos.")
+const ADD: rpc.Proc<NewTodo, Todo> = rpc.mutation("todos.add", "Adds a todo.")
+```
+
+A `query` only reads, so it also answers `GET`. A `mutation` answers `POST` only. `rpc.Empty` means "nothing". Inputs and outputs derive `std.Json` and `rpc.Type`.
+
+## Handlers
+
+```blood
+r.on(ADD) { input => Store.add(input.title) }?
+r.on(GET) { input => Store.find(input.id) ?? fail rpc.not_found("no todo ${input.id}") }?
+```
+
+Don't forget the `?`: it carries a handler's failure to the client. `routes` runs once per call and only the called procedure's handler runs, so keep work out of the space between handlers.
+
+| To | Write |
+|---|---|
+| fail | `rpc.bad_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `invalid_input`, `too_many_requests`, `internal_error`, `unavailable` |
+| read a header | `req.header("X-Name")`, `req.bearer()` |
+| split up an app | a function: `fn todos(mut r: rpc.Router) needs { Store } fails { rpc.Error }`, called as `todos(mut r)?` |
+| guard a group | `if r.calls("admin.") { require_admin(req)? }`, above the group |
+| allow browsers | `rpc.Http.Cors(["https://app.example.com"])` instead of `rpc.Http` |
+| listen beyond this machine | `rpc.serve_on(http.ANY_ADDR, 7373)?` |
+
+## Calling
+
+```blood
+let api = rpc.Client.new("http://127.0.0.1:7373").with_bearer(token)
+let todo = api.call(ADD, NewTodo { title: Title("buy milk") })?
+```
+
+A failed call raises the handler's own `rpc.Error`, with its `code` and `message`. [`client.blood`](examples/todo/client.blood) shows the layers a program provides. In a test, provide `http.Call.Loopback`:
+
+```blood
+test "a missing todo is a typed not_found" {
+    provide { Store.Memory, App.Live, rpc.Http, http.Call.Loopback } {
+        let r = try rpc.Client.new("http://local").call(GET, ById { id: 9 })
+        assert r.err() == .Some(rpc.not_found("no todo 9"))
+    }
+}
+```
+
+## Over the wire
+
+| Request | Answer |
+|---|---|
+| `POST /rpc/{name}`, JSON input as the body | the output, or `{"error": {"code": "not_found", "message": ".."}}` with a matching status |
+| `GET /rpc/{name}?input={json}` | the same, for queries |
+| `POST /rpc`, `[{"name": "..", "input": ..}]` | `[{"data": ..}, {"error": ..}]`, up to 100 calls |
+| `GET /openapi.json` | the API as OpenAPI 3.1 |
+
+`POST` needs `Content-Type: application/json`, so another site can't call a mutation with a visitor's cookies.
+
+## Good to know
+
+- A runtime trap in a handler, such as an index out of bounds or an integer overflow, stops the whole server. Use the forms that fail instead: `get_view`, `checked_add`.
+- `rpc.Type` supports `@std.Json(rename: "..")` and `omit_empty` on fields. For other `@std.Json` options, write `impl rpc.Type` by hand.
+- Two procedures with the same name keep the server from starting.
+- There's no streaming and no subscriptions yet.

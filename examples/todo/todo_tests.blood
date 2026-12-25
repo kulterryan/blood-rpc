@@ -1,0 +1,33 @@
+/// The whole stack, from client to store and back, with no socket.
+namespace todo.todo_tests
+
+priv bundle Stack = { todo.Store.Memory, rpc.Http, http.Call.Loopback }
+
+fn api() -> rpc.Client { rpc.Client.new("http://local") }
+
+test "a new todo can be read back, finished and filtered" {
+    provide { Stack, todo.App.Live("secret") } {
+        let milk = api().call(todo.ADD, todo.NewTodo { title: todo.Title("milk") })?
+        let _ = api().call(todo.ADD, todo.NewTodo { title: todo.Title("eggs") })?
+        assert api().call(todo.GET, todo.ById { id: milk.id })? == milk
+        assert api().call(todo.FINISH, todo.ById { id: milk.id })?.done
+        assert api().call(todo.LIST, todo.Filter {})?.len() == 2
+        assert api().call(todo.LIST, todo.Filter { done: .Some(true) })?.len() == 1
+    }
+}
+
+test "a missing todo is a typed not_found" {
+    provide { Stack, todo.App.Live("secret") } {
+        assert (try api().call(todo.GET, todo.ById { id: 9 })).err() == .Some(rpc.not_found("no todo 9"))
+    }
+}
+
+test "only the admin clears the list" {
+    provide { Stack, todo.App.Live("secret") } {
+        let r = try api().call(todo.CLEAR, rpc.Empty {})
+        assert r.err() is .Some(e) && e.code == .Unauthorized
+        let r = try api().with_bearer("guess").call(todo.CLEAR, rpc.Empty {})
+        assert r.err() is .Some(e) && e.code == .Forbidden
+        assert api().with_bearer("secret").call(todo.CLEAR, rpc.Empty {})? == rpc.Empty {}
+    }
+}

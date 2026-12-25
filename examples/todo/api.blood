@@ -1,0 +1,31 @@
+/// The API: its types and its procedures. The server and every client share this file.
+namespace todo
+
+/// What a todo is about: 1 to 100 bytes of text.
+pub type Title = str where self.len() >= 1 && self.len() <= 100
+
+/// Something to do.
+@derive(std.Json, rpc.Type, Eq, Show)
+pub struct Todo {
+    pub id: u64,
+    pub title: str,
+    pub done: bool,
+}
+
+@derive(std.Json, rpc.Type)
+pub struct NewTodo { pub title: Title }
+
+@derive(std.Json, rpc.Type)
+pub struct ById { pub id: u64 }
+
+@derive(std.Json, rpc.Type)
+pub struct Filter {
+    /// Only todos that are done, or that aren't. Everything when missing.
+    pub done: Option<bool> = .None,
+}
+
+pub const LIST: rpc.Proc<Filter, Vec<Todo>> = rpc.query("todos.list", "Lists the todos, oldest first.")
+pub const GET: rpc.Proc<ById, Todo> = rpc.query("todos.get", "Finds one todo.")
+pub const ADD: rpc.Proc<NewTodo, Todo> = rpc.mutation("todos.add", "Adds a todo.")
+pub const FINISH: rpc.Proc<ById, Todo> = rpc.mutation("todos.finish", "Marks a todo as done.")
+pub const CLEAR: rpc.Proc<rpc.Empty, rpc.Empty> = rpc.mutation("admin.clear", "Deletes every todo. Needs the admin token.")

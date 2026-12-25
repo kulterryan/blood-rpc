@@ -1,0 +1,14 @@
+/// A client in Blood: start the server, then `blood run todo.client.main`.
+namespace todo.client
+
+pub fn main() fails { rpc.Error, std.sys.IoError } {
+    let local = http.ClientFetchConfig { allow_http: true, allow_private_ips: true }
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(local), http.Call.FromClient } {
+        let api = rpc.Client.new("http://127.0.0.1:7373")
+        let milk = api.call(todo.ADD, todo.NewTodo { title: todo.Title("buy milk") })?
+        let _ = api.call(todo.FINISH, todo.ById { id: milk.id })?
+        for t in api.call(todo.LIST, todo.Filter {})? {
+            std.sys.Stdio.write_out("${t.id} ${if t.done { "done" } else { "open" }} ${t.title}\n")?
+        }
+    }
+}

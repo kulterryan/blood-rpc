@@ -1,0 +1,41 @@
+/// Typed remote procedures over HTTP.
+///
+/// A procedure is a value: its name, its input type and its output type. Declare it once as a
+/// `const` and use the same value to answer it ([[Router.on]]) and to call it ([[Client.call]]),
+/// so a server and its clients can't disagree about a type.
+///
+/// ```blood
+/// pub const GREET: rpc.Proc<Hello, str> = rpc.query("greet")
+/// ```
+namespace rpc
+
+/// Whether a procedure only reads ([[Kind.Query]], also callable with `GET`) or changes
+/// something ([[Kind.Mutation]], `POST` only).
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    Query,
+    Mutation,
+}
+
+/// A procedure that takes an `I` and answers with an `O`. Build one with [[query]] or
+/// [[mutation]].
+pub struct Proc<I, O> {
+    pub name: str,
+    pub kind: Kind,
+    /// One line about what it does, for the contract and the generated clients.
+    pub doc: str = "",
+}
+
+/// The input of a procedure that takes nothing, or the output of one with nothing to say.
+@derive(Copy, Eq, Show, std.Json, Type)
+pub struct Empty {}
+
+/// A procedure that only reads. Dots in `name` group procedures: `"todos.list"`.
+pub fn query<I, O>(name: str, doc: str = "") -> Proc<I, O> {
+    Proc { name: name.clone(), kind: .Query, doc: doc.clone() }
+}
+
+/// A procedure that changes something. Dots in `name` group procedures: `"todos.add"`.
+pub fn mutation<I, O>(name: str, doc: str = "") -> Proc<I, O> {
+    Proc { name: name.clone(), kind: .Mutation, doc: doc.clone() }
+}

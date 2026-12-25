@@ -1,0 +1,4 @@
+.blood/
+*.o
+/dist/
+.DS_Store

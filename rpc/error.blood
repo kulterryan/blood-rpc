@@ -1,0 +1,69 @@
+/// The one error type procedures fail with. It crosses the wire: `fail rpc.not_found("..")` in a
+/// handler is the same [[Error]] at the client.
+namespace rpc
+
+/// What went wrong, and the HTTP status that says so.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Code {
+    /// The request itself is malformed: `400`.
+    BadRequest,
+    /// Nobody is signed in: `401`.
+    Unauthorized,
+    /// Signed in, but not allowed: `403`.
+    Forbidden,
+    /// `404`.
+    NotFound,
+    /// The request doesn't fit the current state: `409`.
+    Conflict,
+    /// The input isn't what the procedure takes: `422`.
+    InvalidInput,
+    /// `429`.
+    TooManyRequests,
+    /// The server's own fault: `500`.
+    Internal,
+    /// The server couldn't be reached, or can't answer now: `503`.
+    Unavailable,
+}
+
+/// The HTTP status of `code`.
+pub fn Code.status(code: Code) -> u16 {
+    match code {
+        .BadRequest => 400,
+        .Unauthorized => 401,
+        .Forbidden => 403,
+        .NotFound => 404,
+        .Conflict => 409,
+        .InvalidInput => 422,
+        .TooManyRequests => 429,
+        .Internal => 500,
+        .Unavailable => 503,
+    }
+}
+
+/// Why a call failed. `message` is sent to the client, so keep secrets out of it.
+@derive(Eq, std.Json)
+pub struct Error {
+    pub code: Code,
+    pub message: str,
+}
+
+impl Show for Error {
+    fn show(e: Self, mut s: str) { s.push(e.message) }
+}
+
+/// The JSON body of a failed call: `{"error": {"code": "not_found", "message": ".."}}`.
+@derive(std.Json)
+priv struct Failure {
+    priv error: Error,
+}
+
+pub fn bad_request(message: str) -> Error { Error { code: .BadRequest, message: message.clone() } }
+pub fn unauthorized(message: str) -> Error { Error { code: .Unauthorized, message: message.clone() } }
+pub fn forbidden(message: str) -> Error { Error { code: .Forbidden, message: message.clone() } }
+pub fn not_found(message: str) -> Error { Error { code: .NotFound, message: message.clone() } }
+pub fn conflict(message: str) -> Error { Error { code: .Conflict, message: message.clone() } }
+pub fn invalid_input(message: str) -> Error { Error { code: .InvalidInput, message: message.clone() } }
+pub fn too_many_requests(message: str) -> Error { Error { code: .TooManyRequests, message: message.clone() } }
+pub fn internal_error(message: str) -> Error { Error { code: .Internal, message: message.clone() } }
+pub fn unavailable(message: str) -> Error { Error { code: .Unavailable, message: message.clone() } }

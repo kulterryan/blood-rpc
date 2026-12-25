@@ -1,0 +1,152 @@
+/// Answering procedures.
+///
+/// An [[App]] lists its procedures in `routes`, which runs once per call. Each [[Router.on]]
+/// compares names and only the one that was called runs its handler. Because a handler is an
+/// ordinary closure passed straight to a call, it can capture what's around it, use services and
+/// fail. Run with no call to answer, the same `routes` describes the API ([[contract]]).
+namespace rpc
+
+/// The procedures of a server. Write a layer for it:
+///
+/// ```blood
+/// layer App.Live: rpc.App {
+///     fn routes(mut r: rpc.Router, req: http.Request) fails { rpc.Error } {
+///         r.on(GREET) { who => "hi ${who.name}" }?
+///     }
+/// }
+/// ```
+pub service App {
+    /// `req` is the HTTP request the call came in, for headers such as `req.bearer()`.
+    fn routes(mut r: Router, req: http.Request) fails { Error }
+}
+
+/// A procedure as the contract lists it.
+@derive(Eq, Show)
+pub struct Endpoint {
+    pub name: str,
+    pub kind: Kind,
+    pub doc: str,
+    pub input: Schema,
+    pub output: Schema,
+}
+
+priv enum Job {
+    Describe,
+    Call { name: str, input: str, read_only: bool },
+}
+
+/// One pass over an app's procedures.
+pub struct Router {
+    priv job: Job,
+    priv reply: Option<str> = .None,
+    priv endpoints: Vec<Endpoint> = [],
+}
+
+/// Answers `proc` with `handler`, which takes its input and returns its output. Write `?` after
+/// it: that's how a handler's `fail` reaches the client.
+///
+/// ```blood
+/// r.on(GET) { input => Db.find(input.id) ?? fail rpc.not_found("no todo ${input.id}") }?
+/// ```
+///
+/// It's `@inline` so that closures inside a handler can use the handler's own variables.
+@inline
+pub fn Router.on<I: std.Json + Type, O: std.Json + Type>(
+    mut r: Router,
+    proc: Proc<I, O>,
+    handler: I -> O fails E,
+) fails { E, Error } {
+    match r.visit(proc.name, proc.kind)? {
+        .Skip => {}
+        .Describe => r.describe(proc.name, proc.kind, proc.doc, Type.schema<I>(), Type.schema<O>())
+        .Answer(json) => {
+            let input = try { std.json.decode<I>(json)? } catch { bad => fail invalid_input(explain(bad)) }
+            r.answer(std.json.encode(handler(input)?))
+        }
+    }
+}
+
+/// Why JSON didn't decode, in words for the caller. Called by [[Router.on]].
+pub fn explain(bad: std.json.Bad) -> str { bad.format().replace("found Token.", "found ") }
+
+/// What [[Router.on]] does with one procedure on this pass.
+pub enum Visit {
+    Skip,
+    Describe,
+    /// This is the procedure that was called; the payload is its JSON input.
+    Answer(str),
+}
+
+/// Called by [[Router.on]].
+pub fn Router.visit(mut r: Router, name: str, kind: Kind) -> Visit fails { Error } {
+    match r.job {
+        .Describe => .Describe,
+        .Call { name: wanted, input, read_only } => {
+            if wanted != name || r.reply is .Some(_) { return .Skip }
+            if read_only && kind is .Mutation { fail bad_request("`$name` is a mutation: call it with POST") }
+            .Answer(input.clone())
+        }
+    }
+}
+
+/// Called by [[Router.on]].
+pub fn Router.describe(mut r: Router, name: str, kind: Kind, doc: str, move input: Schema, move output: Schema) {
+    r.endpoints.push(Endpoint { name: name.clone(), kind, doc: doc.clone(), input, output })
+}
+
+/// Called by [[Router.on]].
+pub fn Router.answer(mut r: Router, move json: str) {
+    r.reply = .Some(json)
+}
+
+/// Whether this pass is a call to a procedure whose name starts with `prefix`. Use it to guard a
+/// group: the check runs for calls into the group only, and never while describing.
+///
+/// ```blood
+/// if r.calls("admin.") { require_admin(req)? }
+/// ```
+///
+/// Put the check above the procedures it guards.
+pub fn Router.calls(r: Router, prefix: str) -> bool {
+    match r.job {
+        .Describe => false,
+        .Call { name, .. } => name.starts_with(prefix),
+    }
+}
+
+/// Calls the procedure `name` with JSON `input` (empty means `{}`) and returns its JSON output.
+/// `read_only` refuses mutations.
+pub fn dispatch(req: http.Request, name: str, input: str, read_only: bool = false) -> str needs { App } fails { Error } {
+    let json = if input.is_empty() { "{}" } else { input.clone() }
+    let r = Router { job: .Call { name: name.clone(), input: json, read_only } }
+    App.routes(mut r, req)?
+    r.reply ?? fail not_found("no procedure named `$name`")
+}
+
+/// Every procedure of the app, in the order `routes` lists them. Fails if two share a name.
+pub fn contract() -> Vec<Endpoint> needs { App } fails { Error } {
+    let r = Router { job: .Describe }
+    App.routes(mut r, blank_request())?
+    let seen: Set<str> = Set.new()
+    for e in r.endpoints {
+        if !seen.insert(e.name.clone()) { fail internal_error("two procedures are named `${e.name}`") }
+    }
+    r.endpoints
+}
+
+/// The request `routes` sees while it describes the API: no headers, no body.
+priv fn blank_request() -> http.Request {
+    let none = std.bytes.Span { off: 0, len: 0 }
+    let head = http.RequestHead {
+        method: .Get,
+        target: none,
+        path_len: 0,
+        minor: 1,
+        headers: none,
+        header_count: 0,
+        content_length: 0,
+        chunked: false,
+        keep_alive: false,
+    }
+    http.Request.from_wire(http.WireRequest { head, body: none }, std.bytes.Bytes.new())
+}

@@ -1,0 +1,48 @@
+/// Where the todos live. Handlers only know the service, so tests and other storage can swap in.
+namespace todo
+
+pub service Store {
+    fn list() -> Vec<Todo>
+    fn find(id: u64) -> Todo fails { NotFound }
+    fn add(title: str) -> Todo
+    fn finish(id: u64) -> Todo fails { NotFound }
+    fn clear()
+}
+
+/// Keeps the todos in memory, until the program ends.
+pub layer Store.Memory: Store {
+    let state: Shared<Mutex<State>> = Shared.new_mutex(State {})
+
+    fn list() -> Vec<Todo> { Shared.with_mutex(state, { s => s.todos.clone() }) }
+
+    fn find(id: u64) -> Todo fails { NotFound } {
+        let found = Shared.with_mutex(state, { s => s.todos.find({ t => t.id == id }) })
+        found ?? fail NotFound {}
+    }
+
+    fn add(title: str) -> Todo {
+        Shared.with_mutex(state, { mut s =>
+            s.last_id += 1
+            let todo = Todo { id: s.last_id, title: title.clone(), done: false }
+            s.todos.push(todo.clone())
+            todo
+        })
+    }
+
+    fn finish(id: u64) -> Todo fails { NotFound } {
+        let found = Shared.with_mutex(state, { mut s =>
+            for t in mut s.todos {
+                if t.id == id { t.done = true }
+            }
+            s.todos.find({ t => t.id == id })
+        })
+        found ?? fail NotFound {}
+    }
+
+    fn clear() { Shared.with_mutex(state, { mut s => s.todos.clear() }) }
+}
+
+priv struct State {
+    priv todos: Vec<Todo> = [],
+    priv last_id: u64 = 0,
+}

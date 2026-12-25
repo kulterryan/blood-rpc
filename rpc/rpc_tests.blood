@@ -1,0 +1,132 @@
+namespace rpc.rpc_tests
+
+type Name = str where self.len() > 0
+
+@derive(std.Json, rpc.Type)
+priv struct Hello { name: Name }
+
+@derive(std.Json, rpc.Type, Eq, Show)
+priv struct Greeting { text: str, visits: u64 }
+
+const GREET: rpc.Proc<Hello, Greeting> = rpc.query("greet", "Says hello.")
+const RESET: rpc.Proc<rpc.Empty, rpc.Empty> = rpc.mutation("admin.reset")
+
+priv service Visits {
+    fn next(name: str) -> u64 fails { NotFound }
+}
+
+priv layer Visits.Fixed: Visits {
+    fn next(name: str) -> u64 fails { NotFound } { if name == "nobody" { fail NotFound {} } else { 7 } }
+}
+
+priv layer Visits.App: rpc.App needs { Visits } {
+    fn routes(mut r: rpc.Router, req: http.Request) fails { rpc.Error } {
+        if r.calls("admin.") && req.bearer() != .Some("secret") { fail rpc.unauthorized("sign in first") }
+        r.on(GREET) { input =>
+            let name: str = input.name
+            let visits = Visits.next(name) ?? fail rpc.not_found("no visitor named $name")
+            Greeting { text: "hi $name", visits }
+        }?
+        r.on(RESET) { _ => rpc.Empty {} }?
+    }
+}
+
+priv bundle Test = { Visits.Fixed, Visits.App, rpc.Http, http.Call.Loopback }
+
+const JSON: str = "Content-Type: application/json"
+
+test "a client calls a procedure and gets its typed output" {
+    provide { Test } {
+        let api = rpc.Client.new("http://local/")
+        assert api.call(GREET, Hello { name: Name("ada") })? == Greeting { text: "hi ada", visits: 7 }
+    }
+}
+
+test "a handler's failure reaches the client as it was raised" {
+    provide { Test } {
+        let api = rpc.Client.new("http://local")
+        let r = try api.call(GREET, Hello { name: Name("nobody") })
+        assert r.err() == .Some(rpc.not_found("no visitor named nobody"))
+    }
+}
+
+test "a guard covers its group and nothing else" {
+    provide { Test } {
+        let api = rpc.Client.new("http://local")
+        assert (try api.call(RESET, rpc.Empty {})).err() is .Some(e) && e.code == .Unauthorized
+        assert api.with_bearer("secret").call(RESET, rpc.Empty {})? == rpc.Empty {}
+    }
+}
+
+test "input that breaks a type's rule is refused before the handler" {
+    provide { Test } {
+        let a = http.call(.Post, "/rpc/greet", JSON, "{\"name\":\"\"}")
+        assert a.status == 422
+        assert std.text.show(a.body).contains("`name`")
+    }
+}
+
+test "queries answer GET and mutations don't" {
+    provide { Test } {
+        let a = http.call(.Get, "/rpc/greet?input=%7B%22name%22%3A%22ada%22%7D")
+        assert a.status == 200
+        assert http.call(.Get, "/rpc/admin.reset", "Authorization: Bearer secret").status == 400
+    }
+}
+
+test "only JSON bodies and known names are accepted" {
+    provide { Test } {
+        assert http.call(.Post, "/rpc/greet", "", "{\"name\":\"ada\"}").status == 400
+        assert http.call(.Post, "/rpc/nope", JSON, "{}").status == 404
+        assert http.call(.Post, "/rpc/greet", JSON, "{").status == 422
+        assert http.call(.Get, "/elsewhere").status == 404
+    }
+}
+
+test "a batch answers every call, failures included" {
+    provide { Test } {
+        let a = http.call(.Post, "/rpc", JSON, "[{\"name\":\"greet\",\"input\":{\"name\":\"ada\"}},{\"name\":\"nope\"}]")
+        assert a.status == 200
+        assert a.body is .Text(t) && t == "[{\"data\":{\"text\":\"hi ada\",\"visits\":7}},{\"error\":{\"code\":\"not_found\",\"message\":\"no procedure named `nope`\"}}]"
+    }
+}
+
+test "the contract lists every procedure without running a handler or a guard" {
+    provide { Test } {
+        let c = rpc.contract()?
+        assert c.len() == 2
+        assert c[0].name == "greet" && c[0].kind == .Query && c[0].doc == "Says hello."
+        assert c[0].output == Greeting.schema()
+        assert c[1].kind == .Mutation
+    }
+}
+
+priv layer Twice.App: rpc.App {
+    fn routes(mut r: rpc.Router, req: http.Request) fails { rpc.Error } {
+        r.on(RESET) { _ => rpc.Empty {} }?
+        r.on(RESET) { _ => rpc.Empty {} }?
+    }
+}
+
+test "two procedures with one name stop the server from starting" {
+    provide { Twice.App, rpc.Http } {
+        assert (try http.compile_app()) is .Err(_)
+    }
+}
+
+test "cross-origin calls are allowed for listed origins only" {
+    provide { Visits.Fixed, Visits.App, rpc.Http.Cors(["https://ok.example"]) } {
+        let url = "/rpc/greet?input=%7B%22name%22%3A%22ada%22%7D"
+        let ok = http.call(.Get, url, "Origin: https://ok.example")
+        assert ok.header("Access-Control-Allow-Origin") == .Some("https://ok.example")
+        assert http.call(.Get, url, "Origin: https://no.example").header("Access-Control-Allow-Origin") == .None
+        assert http.call(.Options, "/rpc/greet", "Origin: https://ok.example").status == 204
+    }
+}
+
+test "the app describes itself at /openapi.json" {
+    provide { Test } {
+        let a = http.call(.Get, "/openapi.json")
+        assert a.status == 200 && a.body is .Text(t) && t.contains("/rpc/greet")
+    }
+}

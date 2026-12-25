@@ -1,0 +1,185 @@
+/// The API as an OpenAPI 3.1 document.
+namespace rpc
+
+/// An OpenAPI document for `endpoints`: `POST /rpc/{name}` per procedure, and every named type
+/// under `components.schemas`. Two different types with one name get a number (`Todo`, `Todo2`).
+/// A bearer token is optional on every call.
+pub fn openapi(endpoints: Vec<Endpoint>, title: str) -> str {
+    let types = Types {}
+    for e in endpoints {
+        types.visit(e.input)
+        types.visit(e.output)
+    }
+    let out = "{\"openapi\":\"3.1.0\",\"info\":{\"title\":${quote(title)},\"version\":\"1.0.0\"},"
+    out.push("\"servers\":[{\"url\":\"/\"}],\"security\":[{},{\"bearer\":[]}],\"paths\":{")
+    for i in 0..endpoints.len() {
+        if i > 0 { out.push(",") }
+        out.push(path_item(types, endpoints[i]))
+    }
+    out.push("},\"components\":{\"schemas\":{")
+    for i in 0..types.schemas.len() {
+        out.push("${quote(types.names[i])}:${declaration(types, types.schemas[i])},")
+    }
+    out.push(error_schema())
+    out.push("},\"securitySchemes\":{\"bearer\":{\"type\":\"http\",\"scheme\":\"bearer\"}},\"responses\":{\"Error\":{\"description\":\"The call failed.\",\"content\":{\"application/json\":")
+    out.push("{\"schema\":{\"$$ref\":\"#/components/schemas/RpcError\"}}}}}}}")
+    std.json.format_pretty(out) ?? out
+}
+
+/// The named types of an API, each once, with their unique names.
+priv struct Types {
+    priv schemas: Vec<Schema> = [],
+    priv names: Vec<str> = [],
+}
+
+priv fn quote(s: str) -> str { std.json.encode(s) }
+
+priv fn Types.visit(mut t: Types, s: Schema) {
+    match s {
+        .List { item } => t.visit(item[0]),
+        .Dict { item } => t.visit(item[0]),
+        .Optional { item } => t.visit(item[0]),
+        .Object { name, fields, .. } => {
+            if t.add(s, name) {
+                for f in fields { t.visit(f.schema) }
+            }
+        }
+        .Union { name, cases, .. } => {
+            if t.add(s, name) {
+                for c in cases {
+                    for f in c.fields { t.visit(f.schema) }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Registers `s` under a free name, unless it's known already. Whether it was new.
+priv fn Types.add(mut t: Types, s: Schema, name: str) -> bool {
+    if t.schemas.contains(s) { return false }
+    let base = identifier(name)
+    let unique = base.clone()
+    let n: u64 = 2
+    while t.names.contains(unique) || unique == "RpcError" {
+        unique = "${base}${n}"
+        n += 1
+    }
+    t.schemas.push(s.clone())
+    t.names.push(unique)
+    true
+}
+
+/// `name` with anything but letters, digits and `_` replaced by `_`: component names allow no more.
+priv fn identifier(name: str) -> str {
+    let out = ""
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        let digit = c >= '0' && c <= '9'
+        if digit || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' {
+            out.push(name[i..i + 1])
+        } else {
+            out.push("_")
+        }
+    }
+    if out.is_empty() { "T" } else { out }
+}
+
+priv fn Types.name_of(t: Types, s: Schema) -> str {
+    for i in 0..t.schemas.len() {
+        if t.schemas[i] == s { return t.names[i].clone() }
+    }
+    "Unknown"
+}
+
+priv fn path_item(types: Types, e: Endpoint) -> str {
+    let body = schema(types, e.input)
+    let out = "${quote("/rpc/${e.name}")}:{\"post\":{\"operationId\":${quote(e.name)},\"tags\":[${quote(e.name.split(".")[0])}],"
+    out.push("\"summary\":${quote(if e.doc.is_empty() { e.name.clone() } else { e.doc.clone() })},")
+    out.push("\"requestBody\":{\"required\":true,\"content\":{\"application/json\":{\"schema\":$body}}},")
+    out.push("\"responses\":{\"200\":{\"description\":\"The procedure's output.\",\"content\":{\"application/json\":")
+    out.push("{\"schema\":${schema(types, e.output)}}}},\"default\":{\"$$ref\":\"#/components/responses/Error\"}}}}")
+    out
+}
+
+/// The schema of `s`: a `$ref` for a named type.
+priv fn schema(types: Types, s: Schema) -> str { "{${members(types, s)}}" }
+
+priv fn members(types: Types, s: Schema) -> str {
+    match s {
+        .Any => "",
+        .Bool => "\"type\":\"boolean\"",
+        .Int => "\"type\":\"integer\"",
+        .Float => "\"type\":\"number\"",
+        .Str => "\"type\":\"string\"",
+        .List { item } => "\"type\":\"array\",\"items\":${schema(types, item[0])}",
+        .Dict { item } => "\"type\":\"object\",\"additionalProperties\":${schema(types, item[0])}",
+        .Optional { item } => "\"anyOf\":[${schema(types, item[0])},{\"type\":\"null\"}]",
+        .Object { .. } => "\"$$ref\":\"#/components/schemas/${types.name_of(s)}\"",
+        .Union { .. } => "\"$$ref\":\"#/components/schemas/${types.name_of(s)}\"",
+    }
+}
+
+/// What goes under `components.schemas` for a named type.
+priv fn declaration(types: Types, s: Schema) -> str {
+    let doc = ""
+    let inner = ""
+    match s {
+        .Object { doc: d, fields, .. } => {
+            doc = d.clone()
+            inner = object_members(types, fields)
+        }
+        .Union { doc: d, cases, .. } => {
+            doc = d.clone()
+            let options: Vec<str> = []
+            for c in cases {
+                if c.fields.is_empty() {
+                    options.push("{\"type\":\"string\",\"const\":${quote(c.name)}}")
+                } else {
+                    let payload = "{${object_members(types, c.fields)}}"
+                    options.push("{\"type\":\"object\",\"properties\":{${quote(c.name)}:$payload},\"required\":[${quote(c.name)}],\"additionalProperties\":false}")
+                }
+            }
+            inner = if options.is_empty() { "\"not\":{}" } else { "\"oneOf\":[${std.text.join(options, ",")}]" }
+        }
+        _ => {}
+    }
+    "{${with_description(inner, doc.trim())}}"
+}
+
+/// The members of an object schema with `fields`.
+priv fn object_members(types: Types, fields: Vec<Field>) -> str {
+    if fields.is_empty() { return "\"type\":\"object\",\"additionalProperties\":false" }
+    let props: Vec<str> = []
+    let required: Vec<str> = []
+    for f in fields {
+        let text = f.doc.trim().clone()
+        if !f.rule.is_empty() {
+            if !text.is_empty() { text.push("\n\n") }
+            text.push("Rule: `${f.rule}`")
+        }
+        props.push("${quote(f.name)}:{${with_description(members(types, f.schema), text)}}")
+        if f.required { required.push(quote(f.name)) }
+    }
+    let out = "\"type\":\"object\",\"properties\":{${std.text.join(props, ",")}}"
+    if !required.is_empty() { out.push(",\"required\":[${std.text.join(required, ",")}]") }
+    out
+}
+
+priv fn with_description(inner: str, description: str) -> str {
+    if description.is_empty() { return inner.clone() }
+    let sep = if inner.is_empty() { "" } else { "," }
+    "${inner}${sep}\"description\":${quote(description)}"
+}
+
+/// The body of a failed call: `{"error": {"code": "not_found", "message": ".."}}`.
+priv fn error_schema() -> str {
+    let codes: Vec<str> = []
+    for c in [Code.BadRequest, .Unauthorized, .Forbidden, .NotFound, .Conflict, .InvalidInput, .TooManyRequests, .Internal, .Unavailable] {
+        codes.push(std.json.encode(c))
+    }
+    let out = "\"RpcError\":{\"type\":\"object\",\"required\":[\"error\"],\"properties\":{\"error\":{\"type\":\"object\","
+    out.push("\"required\":[\"code\",\"message\"],\"properties\":{\"code\":{\"type\":\"string\",\"enum\":[${std.text.join(codes, ",")}]},")
+    out.push("\"message\":{\"type\":\"string\"}}}}}")
+    out
+}

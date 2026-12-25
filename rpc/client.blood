@@ -1,0 +1,51 @@
+/// Calling procedures from Blood.
+namespace rpc
+
+/// A server to call. `http.Call` does the sending: `http.Call.FromClient` over the network, or
+/// `http.Call.Loopback` straight into the app under test.
+pub struct Client {
+    pub base: str,
+    priv headers: Vec<(str, str)> = [],
+}
+
+/// A client for the server at `base`, such as `"http://127.0.0.1:7373"`.
+pub fn Client.new(base: str) -> Client {
+    let end = base.len()
+    while end > 0 && base.byte(end - 1) == '/' { end -= 1 }
+    Client { base: base[..end].clone() }
+}
+
+/// Sends `name: value` with every call.
+pub fn Client.with_header(move c: Client, name: str, value: str) -> Client {
+    c.headers.push((name.clone(), value.clone()))
+    c
+}
+
+/// Sends `Authorization: Bearer token` with every call.
+pub fn Client.with_bearer(move c: Client, token: str) -> Client {
+    Client.with_header(move c, "Authorization", "Bearer $token")
+}
+
+/// Calls `proc` with `input`. A handler's [[Error]] arrives as it was raised; a server that can't
+/// be reached fails with [[Code.Unavailable]].
+pub fn Client.call<I: std.Json, O: std.Json>(c: Client, proc: Proc<I, O>, input: I) -> O needs { http.Call } fails { Error } {
+    let url = "${c.base}/rpc/"
+    std.url.encode_component(mut url, proc.name)
+    let req = http.ClientRequest.post(url).with_json(input)
+    for (name, value) in c.headers {
+        req = try { http.ClientRequest.with_header(move req, name, value)? } catch {
+            _ => fail bad_request("the header `$name` isn't valid")
+        }
+    }
+    let answer = try { http.Call.execute(req)? } catch {
+        e => fail unavailable("can't call `${proc.name}`: ${e.describe()}")
+    }
+    let text = std.bytes.to_str(answer.bytes()) ?? fail internal_error("`${proc.name}` answered with text that isn't UTF-8")
+    if !answer.is_ok() {
+        let failure = std.json.decode<Failure>(text) ?? fail internal_error("`${proc.name}` answered with status ${answer.status}")
+        fail failure.error
+    }
+    try { std.json.decode<O>(text)? } catch {
+        bad => fail internal_error("`${proc.name}` answered with something else: ${bad.format()}")
+    }
+}

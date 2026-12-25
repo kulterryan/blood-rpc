@@ -1,0 +1,106 @@
+/// What a type looks like on the wire. [[Type]] is derived next to `std.Json`, and the contract,
+/// the OpenAPI document and the TypeScript client are all written from it.
+namespace rpc
+
+/// The shape of a JSON value.
+@derive(Eq, Show)
+pub enum Schema {
+    /// Any JSON value.
+    Any,
+    Bool,
+    Int,
+    Float,
+    Str,
+    /// `item` holds exactly one schema.
+    List { item: Vec<Schema> },
+    /// An object with any keys. `item` holds exactly one schema.
+    Dict { item: Vec<Schema> },
+    /// `null` or the value. `item` holds exactly one schema.
+    Optional { item: Vec<Schema> },
+    /// A named struct.
+    Object { name: str, doc: str, fields: Vec<Field> },
+    /// A named enum: `"Unit"` for a case with no fields, `{"Case": {..}}` for one with fields.
+    Union { name: str, doc: str, cases: Vec<Case> },
+}
+
+/// A field of a struct or of an enum's case.
+@derive(Eq, Show)
+pub struct Field {
+    pub name: str,
+    pub schema: Schema,
+    /// Whether decoding fails when the field is missing.
+    pub required: bool,
+    /// The rule of a refined type: `self <= 100`, or the type's name if Blood can't spell the rule
+    /// out. Empty when there is none.
+    pub rule: str = "",
+    pub doc: str = "",
+}
+
+/// One case of an enum.
+@derive(Eq, Show)
+pub struct Case {
+    pub name: str,
+    pub fields: Vec<Field>,
+}
+
+/// A type that can describe its JSON. Derive it together with `std.Json`:
+///
+/// ```blood
+/// @derive(std.Json, rpc.Type)
+/// struct Todo { id: u64, title: str }
+/// ```
+@deriver(
+    rpc.derive_type,
+    attr_owner: std.Json,
+    uses: [rpc.internal.object, rpc.internal.union, rpc.internal.case, rpc.internal.field],
+)
+pub trait Type {
+    fn schema() -> Schema
+}
+
+impl Type for bool { fn schema() -> Schema { .Bool } }
+impl Type for str { fn schema() -> Schema { .Str } }
+impl Type for f32 { fn schema() -> Schema { .Float } }
+impl Type for f64 { fn schema() -> Schema { .Float } }
+impl Type for u8 { fn schema() -> Schema { .Int } }
+impl Type for u16 { fn schema() -> Schema { .Int } }
+impl Type for u32 { fn schema() -> Schema { .Int } }
+impl Type for u64 { fn schema() -> Schema { .Int } }
+impl Type for i8 { fn schema() -> Schema { .Int } }
+impl Type for i16 { fn schema() -> Schema { .Int } }
+impl Type for i32 { fn schema() -> Schema { .Int } }
+impl Type for i64 { fn schema() -> Schema { .Int } }
+impl Type for std.json.Value { fn schema() -> Schema { .Any } }
+
+impl<T: Type> Type for Vec<T> {
+    fn schema() -> Schema { Schema.List { item: [T.schema()] } }
+}
+
+impl<T: Type> Type for Option<T> {
+    fn schema() -> Schema { Schema.Optional { item: [T.schema()] } }
+}
+
+impl<T: Type> Type for Map<str, T> {
+    fn schema() -> Schema { Schema.Dict { item: [T.schema()] } }
+}
+
+/// Called by `@derive(rpc.Type)`.
+pub fn rpc.internal.object(name: str, doc: str, move fields: Vec<Field>) -> Schema {
+    Schema.Object { name: name.clone(), doc: doc.clone(), fields }
+}
+
+/// Called by `@derive(rpc.Type)`.
+pub fn rpc.internal.union(name: str, doc: str, move cases: Vec<Case>) -> Schema {
+    Schema.Union { name: name.clone(), doc: doc.clone(), cases }
+}
+
+/// Called by `@derive(rpc.Type)`.
+pub fn rpc.internal.case(name: str, move fields: Vec<Field>) -> Case {
+    Case { name: name.clone(), fields }
+}
+
+/// Called by `@derive(rpc.Type)`. A field with no default is required, unless it's an `Option`.
+pub fn rpc.internal.field(name: str, doc: str, rule: str, has_default: bool, move schema: Schema) -> Field {
+    let required = !has_default && !(schema is .Optional { .. })
+    Field { name: name.clone(), schema, required, rule: rule.clone(), doc: doc.clone() }
+}
