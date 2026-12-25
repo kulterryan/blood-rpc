@@ -1,8 +1,17 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<div align="center">
 
-# blood-rpc
+# 🩸 blood-rpc 🩸
 
-A small, typed RPC framework for [Blood](https://blood-lang.org), in the spirit of [Elysia](https://elysiajs.com).
+**Typed RPC that runs in your veins.** 🧛
+
+A small RPC framework for [Blood](https://blood-lang.org), in the spirit of [Elysia](https://elysiajs.com).<br>
+One type. Server and client. Same bloodline.
+
+🩸 no codegen &nbsp;·&nbsp; 🧬 types end to end &nbsp;·&nbsp; 💉 validation built in &nbsp;·&nbsp; 🧪 tests without sockets
+
+</div>
+
+## 🩸 First drop
 
 ```blood
 namespace hello
@@ -28,16 +37,16 @@ $ curl --json '{"name": "ada"}' http://127.0.0.1:7373/rpc/greet
 "hi ada"
 ```
 
-- **Types from end to end.** A procedure is a `const`. The server answers it and the client calls it, so they can't disagree, and nothing is generated.
-- **Validation is the type system.** `type Title = str where self.len() > 0` is checked before your handler runs.
-- **Handlers are plain closures.** They can capture variables, use services and `fail`.
-- **Tests need no socket.** The same client runs against the app in memory.
-- **OpenAPI for everyone else**, at `/openapi.json`.
+- 🧬 **Shared DNA.** A procedure is a `const`. The server answers it and the client calls it, so they can't disagree, and nothing is generated.
+- 💉 **Screened before transfusion.** The type system is the validator: `type Title = str where self.len() > 0` is checked before your handler runs.
+- 🫀 **Handlers are plain closures.** They can capture variables, use services and `fail`.
+- 🧪 **Lab tests need no socket.** The same client runs against the app in memory.
+- 🌍 **Universal donor.** OpenAPI for every other language, at `/openapi.json`.
 
 > [!WARNING]
-> Blood is early pre-alpha, and so is this. Don't use it in production.
+> 🚑 Blood is early pre-alpha, and so is this. Don't use it in production, or you'll be the one bleeding.
 
-## Try the example
+## 🧛 Take a bite
 
 [`examples/todo`](examples/todo) is a todo server with validation, a token guard, a client and tests. With Blood 0.0.22 or later on your `PATH`:
 
@@ -47,7 +56,7 @@ blood run todo.main          # the server
 blood run todo.client.main   # in another terminal
 ```
 
-## Procedures
+## 🧬 Procedures
 
 Put the types and procedures in a file that server and clients share:
 
@@ -63,7 +72,7 @@ const ADD: rpc.Proc<NewTodo, Todo> = rpc.mutation("todos.add", "Adds a todo.")
 
 A `query` only reads, so it also answers `GET`. A `mutation` answers `POST` only. `rpc.Empty` means "nothing". Inputs and outputs derive `std.Json` and `rpc.Type`.
 
-## Handlers
+## 🫀 Handlers
 
 ```blood
 r.on(ADD) { input => Store.add(input.title) }?
@@ -81,7 +90,7 @@ Don't forget the `?`: it carries a handler's failure to the client. `routes` run
 | allow browsers | `rpc.Http.Cors(["https://app.example.com"])` instead of `rpc.Http` |
 | listen beyond this machine | `rpc.serve_on(http.ANY_ADDR, 7373)?` |
 
-## Calling
+## 💉 Calling
 
 ```blood
 let api = rpc.Client.new("http://127.0.0.1:7373").with_bearer(token)
@@ -99,7 +108,7 @@ test "a missing todo is a typed not_found" {
 }
 ```
 
-## Over the wire
+## 🩸 In the bloodstream
 
 | Request | Answer |
 |---|---|
@@ -110,9 +119,17 @@ test "a missing todo is a typed not_found" {
 
 `POST` needs `Content-Type: application/json`, so another site can't call a mutation with a visitor's cookies.
 
-## Good to know
+## 🩹 Before you bleed
 
 - A runtime trap in a handler, such as an index out of bounds or an integer overflow, stops the whole server. Use the forms that fail instead: `get_view`, `checked_add`.
 - `rpc.Type` supports `@std.Json(rename: "..")` and `omit_empty` on fields. For other `@std.Json` options, write `impl rpc.Type` by hand.
 - Two procedures with the same name keep the server from starting.
 - There's no streaming and no subscriptions yet.
+
+---
+
+<div align="center">
+
+🩸 Written in [Blood](https://blood-lang.org). Sweat and tears not included. 🩸
+
+</div>
