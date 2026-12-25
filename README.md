@@ -85,6 +85,7 @@ blood run
 [`examples/todo`](examples/todo) is a todo server with validation, a token guard, a client and tests. In a clone of this repo:
 
 ```sh
+blood pkg fetch              # once, for the dependencies
 blood test
 blood run todo.main          # the server
 blood run todo.client.main   # in another terminal

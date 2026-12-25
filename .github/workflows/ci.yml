@@ -38,6 +38,7 @@ jobs:
         if: matrix.blood == 'latest'
         run: blood pkg update
 
+      - run: blood pkg fetch
       - run: blood --version
       - run: blood check
       - run: blood test
