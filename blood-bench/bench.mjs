@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// blood-bench: compare blood-rpc, Bun.serve, ElysiaJS and HonoJS on identical HTTP requests.
+// blood-bench: compare blood-rpc, Bun.serve, Elysia (1 and 2 RC), Hono and Gin on identical HTTP requests.
 //
 // For each target the script builds/starts the server, verifies the shared contract,
 // warms it up, then runs `oha` and records throughput, latency percentiles, RSS and
@@ -18,6 +18,8 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = resolve(HERE, '..')
 const BUILD_DIR = join(HERE, '.build')
 const BLOOD_BINARY = join(BUILD_DIR, 'blood-bench-server')
+const GIN_DIR = join(HERE, 'servers/gin')
+const GIN_BINARY = join(BUILD_DIR, 'gin-server')
 const READY_TIMEOUT_MS = 20_000
 const SLEEP = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -67,6 +69,16 @@ const TARGETS = {
 			env: { ...process.env, NODE_ENV: 'production' }
 		})
 	},
+	elysia2: {
+		label: 'Elysia 2 RC',
+		port: 4105,
+		spec: ({ bun }) => ({
+			command: bun,
+			args: ['run', join(HERE, 'servers/elysia2.ts')],
+			cwd: HERE,
+			env: { ...process.env, NODE_ENV: 'production' }
+		})
+	},
 	hono: {
 		label: 'Hono',
 		port: 4103,
@@ -76,11 +88,16 @@ const TARGETS = {
 			cwd: HERE,
 			env: { ...process.env, NODE_ENV: 'production' }
 		})
+	},
+	gin: {
+		label: 'Gin',
+		port: 4106,
+		spec: () => ({ command: GIN_BINARY, args: [], cwd: HERE })
 	}
 }
 
 const HELP = `
-blood-bench — compare blood-rpc, Bun.serve, ElysiaJS and HonoJS
+blood-bench — compare blood-rpc, Bun.serve, Elysia, Elysia 2 RC, Hono and Gin
 
 Usage:
   bun blood-bench/bench.mjs [options]
@@ -93,7 +110,7 @@ Options:
   --connections N      Concurrent keep-alive connections for oha (default: 64)
   --runs N             Independent server processes; median is reported (default: 3)
   --oha-threads N      oha worker threads (default: 2, leaves CPU for the server)
-  --skip-build         Reuse an existing Blood release binary in blood-bench/.build
+  --skip-build         Reuse existing Blood/Gin binaries in blood-bench/.build
   --json PATH          Raw results path (default: blood-bench/results/latest.json)
   --markdown PATH      Summary path (default: blood-bench/results/latest.md)
   --no-files           Do not write JSON or Markdown files
@@ -102,11 +119,12 @@ Options:
 
 Environment:
   BLOOD_BIN            Blood compiler binary (default: blood on PATH, then ~/.blood/bin/blood)
-  BUN_BIN              Bun binary used for Elysia/Hono (default: bun on PATH)
+  BUN_BIN              Bun binary used for Bun.serve/Elysia/Hono (default: bun on PATH)
+  GO_BIN               Go toolchain used to build Gin (default: go on PATH)
   OHA_BIN              oha load generator binary (default: oha on PATH)
 
 Prerequisites:
-  blood (pinned in workspace.blood), bun, and oha (https://github.com/hatoo/oha).
+  blood (pinned in workspace.blood), bun, go (1.25+ for Gin), and oha (https://github.com/hatoo/oha).
   Run \`bun install\` in blood-bench/ first.
 `.trim()
 
@@ -214,7 +232,7 @@ function findOnPath(name) {
 	return null
 }
 
-function findBins(needBlood) {
+function findBins(needBlood, needGin) {
 	const blood =
 		findOnPath(process.env.BLOOD_BIN) ??
 		findOnPath('blood') ??
@@ -223,6 +241,10 @@ function findBins(needBlood) {
 		throw new Error(
 			'Blood compiler not found. Run `sh install.sh` in the repository root, or set BLOOD_BIN.'
 		)
+	}
+	const go = findOnPath(process.env.GO_BIN) ?? findOnPath('go')
+	if (!go && needGin) {
+		throw new Error('Go toolchain not found (Gin target needs Go 1.25+). Install Go or set GO_BIN.')
 	}
 	const bun =
 		findOnPath(process.env.BUN_BIN) ??
@@ -240,11 +262,13 @@ function findBins(needBlood) {
 				'or set OHA_BIN to the binary.'
 		)
 	}
-	return { blood, bun, oha }
+	return { blood, bun, go, oha }
 }
 
 function checkJsDeps() {
-	const missing = ['elysia', 'hono'].filter((pkg) => !existsSync(join(HERE, 'node_modules', pkg, 'package.json')))
+	const missing = ['elysia', 'elysia2', 'hono'].filter(
+		(pkg) => !existsSync(join(HERE, 'node_modules', pkg, 'package.json'))
+	)
 	if (missing.length > 0) {
 		throw new Error(`Missing JavaScript dependencies (${missing.join(', ')}). Run \`bun install\` in blood-bench/.`)
 	}
@@ -276,6 +300,18 @@ function buildBlood(bloodBin) {
 	})
 	if (result.error) throw result.error
 	if (result.status !== 0) throw new Error(`blood build failed with exit code ${result.status}`)
+}
+
+function buildGin(goBin) {
+	mkdirSync(BUILD_DIR, { recursive: true })
+	console.log('Building Gin server (go build)...')
+	const result = spawnSync(goBin, ['build', '-o', GIN_BINARY, '.'], {
+		cwd: GIN_DIR,
+		stdio: 'inherit',
+		env: { ...process.env, CGO_ENABLED: '0' }
+	})
+	if (result.error) throw result.error
+	if (result.status !== 0) throw new Error(`go build failed with exit code ${result.status}`)
 }
 
 function capture(bin, args, cwd = HERE) {
@@ -547,11 +583,24 @@ function collectMeta(bins, opts) {
 		versions: {
 			blood: bins.blood ? capture(bins.blood, ['--version'], REPO) : null,
 			bun: capture(bins.bun, ['--version']),
+			go: bins.go ? capture(bins.go, ['version']) : null,
 			runner: process.versions.bun ? `bun ${process.versions.bun}` : `node ${process.version}`,
 			oha: capture(bins.oha, ['--version']),
 			elysia: pkg('elysia'),
-			hono: pkg('hono')
+			elysia2: pkg('elysia2'),
+			hono: pkg('hono'),
+			gin: ginVersion()
 		}
+	}
+}
+
+function ginVersion() {
+	try {
+		const mod = readFileSync(join(GIN_DIR, 'go.mod'), 'utf8')
+		const match = mod.match(/github\.com\/gin-gonic\/gin\s+(v\S+)/)
+		return match ? match[1] : null
+	} catch {
+		return null
 	}
 }
 
@@ -624,7 +673,10 @@ function renderMarkdown(summary, opts, targetKeys, scenarioKeys) {
 	lines.push(`- **Bun:** ${summary.meta.versions.bun ?? '—'}`)
 	lines.push(`- **Runner:** ${summary.meta.versions.runner ?? '—'}`)
 	lines.push(`- **Elysia:** ${summary.meta.versions.elysia ?? '—'}`)
+	lines.push(`- **Elysia 2 RC:** ${summary.meta.versions.elysia2 ?? '—'}`)
 	lines.push(`- **Hono:** ${summary.meta.versions.hono ?? '—'}`)
+	lines.push(`- **Gin:** ${summary.meta.versions.gin ?? '—'}`)
+	lines.push(`- **Go:** ${summary.meta.versions.go ?? '—'}`)
 	lines.push(`- **oha:** ${summary.meta.versions.oha ?? '—'}`)
 	if (summary.meta.gitCommit) lines.push(`- **Commit:** ${summary.meta.gitCommit}`)
 	lines.push('')
@@ -635,7 +687,9 @@ function renderMarkdown(summary, opts, targetKeys, scenarioKeys) {
 			`${opts.warmup}s warmup, median of ${opts.runs} independent server ${opts.runs === 1 ? 'run' : 'runs'}.`
 	)
 	lines.push(`- \`oha\` runs with ${opts.ohaThreads} worker ${opts.ohaThreads === 1 ? 'thread' : 'threads'} to leave CPU for the server.`)
-	lines.push('- Bun.serve, Elysia and Hono run on Bun; blood-rpc is a native release binary built with `--release`.')
+	lines.push(
+		'- Bun.serve, Elysia, Elysia 2 RC and Hono run on Bun; blood-rpc (Blood `--release`) and Gin (`go build`) are native binaries.'
+	)
 	lines.push('- All targets answer identical requests: valid input returns 200 JSON, an empty name returns 422.')
 	lines.push('- Load generator `oha` runs on the same machine; treat numbers as comparative, not maximum capacity.')
 	lines.push('')
@@ -693,13 +747,21 @@ function renderMarkdown(summary, opts, targetKeys, scenarioKeys) {
 async function main() {
 	const opts = parseArgs(process.argv.slice(2))
 	const needsBlood = opts.targets.includes('blood')
-	const bins = findBins(needsBlood)
+	const needsGin = opts.targets.includes('gin')
+	const bins = findBins(needsBlood, needsGin)
 	checkJsDeps()
 	if (needsBlood) {
 		if (!opts.skipBuild) {
 			buildBlood(bins.blood)
 		} else if (!existsSync(BLOOD_BINARY)) {
 			throw new Error(`--skip-build set but ${BLOOD_BINARY} does not exist; build it once before using it`)
+		}
+	}
+	if (needsGin) {
+		if (!opts.skipBuild) {
+			buildGin(bins.go)
+		} else if (!existsSync(GIN_BINARY)) {
+			throw new Error(`--skip-build set but ${GIN_BINARY} does not exist; build it once before using it`)
 		}
 	}
 
