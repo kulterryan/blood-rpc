@@ -1,0 +1,8 @@
+{
+  "name": "blood-rpc",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "cf": "^1.4.0"
+  }
+}
