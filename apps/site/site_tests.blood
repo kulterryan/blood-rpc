@@ -1,0 +1,28 @@
+/// Run in CI too, so a README edit that would break the site fails there first.
+namespace site.site_tests
+
+test "holes are filled, and a hole nothing fills is an error" {
+    assert site.fill("<b>{{a}}</b>{{b}}{{a}}", [("a", "1"), ("b", "{{a}}")])? == "<b>1</b>{{a}}1"
+    assert (try site.fill("{{c}}", [("a", "1")])).is_err()
+    assert (try site.fill("{{a", [("a", "1")])).is_err()
+}
+
+test "code is escaped and colored" {
+    let html = site.highlight("struct A<B> {}", "blood")
+    assert html.contains("<span class=\"keyword\">struct</span>")
+    assert html.contains("&lt;") && !html.contains("<B>")
+}
+
+test "the site builds from the README as it is" {
+    provide { std.sys.Host } {
+        let readme = std.sys.Fs.read_text("README.md")?
+        let layout = std.sys.Fs.read_text("apps/site/templates/layout.html")?
+        let home = site.home(layout, std.sys.Fs.read_text("apps/site/templates/home.html")?, readme)?
+        assert home.contains("GREET")
+        let guide = site.guide(layout, std.sys.Fs.read_text("apps/site/templates/guide.html")?, readme)?
+        assert guide.contains("<h2 id=\"install\">")
+        assert guide.contains("<li><a href=\"#install\">Install</a></li>")
+        assert guide.contains("<aside class=\"warning\">") && !guide.contains("[!WARNING]")
+        assert !guide.contains("href=\"examples/")
+    }
+}

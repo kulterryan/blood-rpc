@@ -1,0 +1,58 @@
+/// The two pages, made from the templates and the repository's README.
+namespace site
+
+/// The page's templates and the README no longer fit together.
+@derive(Eq, Show)
+pub struct Broken { pub why: str }
+
+pub fn home(layout: str, body: str, readme: str) -> str fails { Broken } {
+    let main = fill(body, [
+        ("greet_server", highlight("r.on(GREET) { who =>\n    \"hi $${who.name}\"\n}?", "blood")),
+        ("greet_client", highlight("api.call(GREET, Hello {\n    name: \"ada\"\n})?", "blood")),
+        ("curl", highlight(sample(readme, "curl --json")?, "sh")),
+        ("program", highlight(sample(readme, "namespace hello")?, "blood")),
+        ("rule", highlight(sample_line(readme, "type Title")?, "blood")),
+        ("handler", highlight(sample_line(readme, "r.on(GET)")?, "blood")),
+        ("lab_test", highlight(sample(readme, "a missing todo")?, "blood")),
+    ])?
+    fill(layout, [
+        ("page", "home"),
+        ("title", "blood-rpc: typed RPC for Blood"),
+        ("description", "A small typed RPC framework for the Blood language. One type, server and client, no code generation."),
+        ("root", "./"),
+        ("guide_current", ""),
+        ("main", main),
+    ])?
+}
+
+pub fn guide(layout: str, body: str, readme: str) -> str fails { Broken } {
+    let (toc, article) = render_guide(readme)?
+    fill(layout, [
+        ("page", "guide"),
+        ("title", "blood-rpc guide"),
+        ("description", "Install blood-rpc and write your first typed procedures, handlers, clients and tests in Blood."),
+        ("root", "../"),
+        ("guide_current", " aria-current=\"page\""),
+        ("main", fill(body, [("toc", toc), ("article", article)])?),
+    ])?
+}
+
+/// Puts `values` in the `{{name}}` holes of `template`. Values are HTML and go in as they are.
+pub fn fill(template: str, values: Vec<(str, str)>) -> str fails { Broken } {
+    let parts = template.split("{{")
+    let out = parts[0].clone()
+    for i in 1..parts.len() {
+        let end = parts[i].find("}}") ?? fail Broken { why: "a template has a `{{` with no `}}`" }
+        let name = parts[i][..end]
+        let found = false
+        for (key, value) in values {
+            if key == name {
+                out.push(value)
+                found = true
+            }
+        }
+        if !found { fail Broken { why: "a template asks for `$name`, which nothing fills" } }
+        out.push(parts[i][end + 2..])
+    }
+    out
+}
