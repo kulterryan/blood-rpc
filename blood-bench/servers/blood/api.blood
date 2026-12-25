@@ -1,20 +1,33 @@
-/// The benchmark contract: one validated JSON procedure for POST and one for GET.
-///
-/// Elysia and Hono expose the exact same routes and payloads so all three servers
-/// receive byte-for-byte identical requests from the load generator.
+/// The benchmark contract: a small todo CRUD API shared by every server.
 namespace bench
 
-/// 1 to 64 bytes of text.
-pub type Name = str where self.len() >= 1 && self.len() <= 64
+/// 1 to 100 bytes of text.
+pub type Title = str where self.len() >= 1 && self.len() <= 100
+
+/// A todo in the in-memory store.
+@derive(std.Json, rpc.Type, Eq, Show)
+pub struct Todo {
+    pub id: u64,
+    pub title: str,
+    pub done: bool,
+}
 
 @derive(std.Json, rpc.Type)
-pub struct Greet { pub name: Name }
+pub struct NewTodo { pub title: Title }
+
+@derive(std.Json, rpc.Type)
+pub struct ById { pub id: u64 }
+
+@derive(std.Json, rpc.Type)
+pub struct Filter {
+    pub done: Option<bool> = .None,
+}
 
 @derive(std.Json, rpc.Type, Eq, Show)
-pub struct Message { pub message: str }
+pub struct Count { pub count: u64 }
 
-/// `POST /rpc/greet` with `{"name":"world"}`.
-pub const GREET: rpc.Proc<Greet, Message> = rpc.mutation("greet", "Says hello.")
-
-/// `GET /rpc/hello?input={"name":"world"}`.
-pub const HELLO: rpc.Proc<Greet, Message> = rpc.query("hello", "Says hello over GET.")
+pub const LIST: rpc.Proc<Filter, Vec<Todo>> = rpc.query("todos.list", "Lists the todos.")
+pub const GET: rpc.Proc<ById, Todo> = rpc.query("todos.get", "Finds one todo.")
+pub const ADD: rpc.Proc<NewTodo, Todo> = rpc.mutation("todos.add", "Adds a todo.")
+pub const FINISH: rpc.Proc<ById, Todo> = rpc.mutation("todos.finish", "Marks a todo as done.")
+pub const RESET: rpc.Proc<rpc.Empty, Count> = rpc.mutation("todos.reset", "Resets the store to its seed.")

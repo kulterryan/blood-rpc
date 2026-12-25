@@ -1,48 +1,94 @@
-// Elysia benchmark server. Run with `bun run servers/elysia.ts`.
-// Mirrors the Blood RPC contract so every framework receives the same requests.
+// Elysia 1.4 benchmark server for the todo CRUD RPC contract. Run with `bun run servers/elysia.ts`.
 import { Elysia, t } from 'elysia'
 
 const PORT = 4102
+const SEED_COUNT = 100
+const MAX_TODOS = 200
 
-const Name = t.String({ minLength: 1, maxLength: 64 })
+interface Todo {
+	id: number
+	title: string
+	done: boolean
+}
 
-function parseGreetInput(raw: string | undefined): string | null {
+function seedTodos(): Todo[] {
+	return Array.from({ length: SEED_COUNT }, (_, index) => {
+		const id = index + 1
+		return { id, title: `todo ${id}`, done: id % 2 === 0 }
+	})
+}
+
+let todos = seedTodos()
+let nextId = 101
+
+function reset(): number {
+	todos = seedTodos()
+	nextId = 101
+	return SEED_COUNT
+}
+
+function validId(value: unknown): value is number {
+	return typeof value === 'number' && Number.isInteger(value) && value >= 0
+}
+
+function parseInputObject(raw: string | undefined): Record<string, unknown> | null {
+	if (raw === undefined) return null
 	try {
-		const parsed: unknown = JSON.parse(raw ?? '')
-		if (
-			parsed !== null &&
-			typeof parsed === 'object' &&
-			'name' in parsed &&
-			typeof parsed.name === 'string' &&
-			parsed.name.length >= 1 &&
-			parsed.name.length <= 64
-		) {
-			return parsed.name
-		}
+		const parsed: unknown = JSON.parse(raw)
+		return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+			? (parsed as Record<string, unknown>)
+			: null
 	} catch {
-		// fall through to the 422 below
+		return null
 	}
-	return null
+}
+
+function errorResponse(status: number, message: string): Response {
+	return new Response(JSON.stringify({ error: message }), {
+		status,
+		headers: { 'content-type': 'application/json' }
+	})
 }
 
 const app = new Elysia()
-	.post('/rpc/greet', ({ body }) => ({ message: `hello ${body.name}` }), {
-		body: t.Object({ name: Name })
+	.get('/rpc/todos.list', ({ query }) => {
+		const input = parseInputObject(query.input)
+		if (input === null) return errorResponse(422, 'invalid input')
+		const done = input.done
+		if (done !== undefined && done !== null && typeof done !== 'boolean') {
+			return errorResponse(422, 'invalid input')
+		}
+		return typeof done === 'boolean' ? todos.filter((todo) => todo.done === done) : todos
 	})
-	.get(
-		'/rpc/hello',
-		({ query }) => {
-			const name = parseGreetInput(query.input)
-			if (name === null) {
-				return new Response(JSON.stringify({ error: 'invalid input' }), {
-					status: 422,
-					headers: { 'content-type': 'application/json' }
-				})
-			}
-			return { message: `hello ${name}` }
+	.get('/rpc/todos.get', ({ query }) => {
+		const input = parseInputObject(query.input)
+		if (input === null || !validId(input.id)) return errorResponse(422, 'invalid input')
+		const todo = todos.find((item) => item.id === input.id)
+		if (!todo) return errorResponse(404, 'not found')
+		return todo
+	})
+	.post(
+		'/rpc/todos.add',
+		({ body }) => {
+			const id = nextId++
+			const todo: Todo = { id, title: body.title, done: false }
+			if (todos.length < MAX_TODOS) todos.push(todo)
+			else todos[(id - 1) % MAX_TODOS] = todo
+			return todo
 		},
-		{ query: t.Object({ input: t.String() }) }
+		{ body: t.Object({ title: t.String({ minLength: 1, maxLength: 100 }) }) }
 	)
+	.post(
+		'/rpc/todos.finish',
+		({ body }) => {
+			const todo = todos.find((item) => item.id === body.id)
+			if (!todo) return errorResponse(404, 'not found')
+			todo.done = true
+			return todo
+		},
+		{ body: t.Object({ id: t.Integer({ minimum: 0 }) }) }
+	)
+	.post('/rpc/todos.reset', () => ({ count: reset() }))
 	.listen(PORT)
 
 console.error(`elysia listening on http://127.0.0.1:${PORT}`)

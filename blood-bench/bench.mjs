@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
-// blood-bench: compare blood-rpc, Bun.serve, Elysia (1 and 2 RC), Hono and Gin on identical HTTP requests.
+// blood-bench: compare blood-rpc with Bun.serve, Elysia (1 and 2 RC), Hono, h3, Hyper,
+// Fastify, Koa, Express, Nest, Laravel, Gin and Echo on the same todo CRUD RPC API.
 //
 // For each target the script builds/starts the server, verifies the shared contract,
 // warms it up, then runs `oha` and records throughput, latency percentiles, RSS and
@@ -13,6 +14,7 @@ import { fileURLToPath } from 'node:url'
 import net from 'node:net'
 import os from 'node:os'
 import { delimiter } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = resolve(HERE, '..')
@@ -20,37 +22,73 @@ const BUILD_DIR = join(HERE, '.build')
 const BLOOD_BINARY = join(BUILD_DIR, 'blood-bench-server')
 const GIN_DIR = join(HERE, 'servers/gin')
 const GIN_BINARY = join(BUILD_DIR, 'gin-server')
+const ECHO_DIR = join(HERE, 'servers/echo')
+const ECHO_BINARY = join(BUILD_DIR, 'echo-server')
+const LARAVEL_DIR = join(HERE, 'servers/laravel')
+const LARAVEL_START = join(LARAVEL_DIR, 'start.sh')
+const LARAVEL_SETUP = join(LARAVEL_DIR, 'setup.sh')
+const LARAVEL_BUILD = join(BUILD_DIR, 'laravel')
+const NODE_TARGETS = ['fastify', 'koa', 'express', 'nest']
+const GO_TARGETS = ['gin', 'echo']
 const READY_TIMEOUT_MS = 20_000
+const TARGET_COOLDOWN_MS = 750
+const SCENARIO_COOLDOWN_MS = 200
 const SLEEP = (ms) => new Promise((r) => setTimeout(r, ms))
 
-const GREET_BODY = JSON.stringify({ name: 'world' })
-const EXPECTED = { message: 'hello world' }
-const BAD_BODY = JSON.stringify({ name: '' })
+const JSON_HEADERS = { 'content-type': 'application/json' }
+const TODOS_SEED_COUNT = 100
+
+// Seeded on every server: ids 1..100, title "todo <id>", done = even ids.
+const SEED_TODOS = Array.from({ length: TODOS_SEED_COUNT }, (_, index) => {
+	const id = index + 1
+	return { id, title: `todo ${id}`, done: id % 2 === 0 }
+})
 
 const SCENARIOS = {
-	post: {
-		label: 'POST /rpc/greet (JSON body)',
-		method: 'POST',
-		path: '/rpc/greet',
-		headers: { 'content-type': 'application/json' },
-		body: GREET_BODY
+	list: {
+		label: 'todos.list — GET /rpc/todos.list (100-todo JSON array)',
+		method: 'GET',
+		path: `/rpc/todos.list?input=${encodeURIComponent('{}')}`,
+		headers: {}
 	},
 	get: {
-		label: 'GET /rpc/hello (JSON query)',
+		label: 'todos.get — GET /rpc/todos.get (single todo)',
 		method: 'GET',
-		path: `/rpc/hello?input=${encodeURIComponent(GREET_BODY)}`,
+		path: `/rpc/todos.get?input=${encodeURIComponent(JSON.stringify({ id: 42 }))}`,
 		headers: {}
+	},
+	add: {
+		label: 'todos.add — POST /rpc/todos.add (create todo)',
+		method: 'POST',
+		path: '/rpc/todos.add',
+		headers: JSON_HEADERS,
+		body: JSON.stringify({ title: 'buy milk' })
+	},
+	update: {
+		label: 'todos.finish — POST /rpc/todos.finish (mark todo done)',
+		method: 'POST',
+		path: '/rpc/todos.finish',
+		headers: JSON_HEADERS,
+		body: JSON.stringify({ id: 41 })
 	}
+}
+
+const READY_REQUEST = {
+	method: 'GET',
+	path: `/rpc/todos.list?input=${encodeURIComponent('{}')}`,
+	headers: {}
 }
 
 const TARGETS = {
 	blood: {
 		label: 'blood-rpc',
+		runtime: 'Blood native',
 		port: 4101,
 		spec: () => ({ command: BLOOD_BINARY, args: [], cwd: REPO })
 	},
 	bun: {
 		label: 'Bun.serve',
+		runtime: 'Bun',
 		port: 4104,
 		spec: ({ bun }) => ({
 			command: bun,
@@ -61,6 +99,7 @@ const TARGETS = {
 	},
 	elysia: {
 		label: 'Elysia',
+		runtime: 'Bun',
 		port: 4102,
 		spec: ({ bun }) => ({
 			command: bun,
@@ -71,6 +110,7 @@ const TARGETS = {
 	},
 	elysia2: {
 		label: 'Elysia 2 RC',
+		runtime: 'Bun',
 		port: 4105,
 		spec: ({ bun }) => ({
 			command: bun,
@@ -81,6 +121,7 @@ const TARGETS = {
 	},
 	hono: {
 		label: 'Hono',
+		runtime: 'Bun',
 		port: 4103,
 		spec: ({ bun }) => ({
 			command: bun,
@@ -89,15 +130,100 @@ const TARGETS = {
 			env: { ...process.env, NODE_ENV: 'production' }
 		})
 	},
+	h3: {
+		label: 'h3',
+		runtime: 'Bun',
+		port: 4107,
+		spec: ({ bun }) => ({
+			command: bun,
+			args: ['run', join(HERE, 'servers/h3.ts')],
+			cwd: HERE,
+			env: { ...process.env, NODE_ENV: 'production' }
+		})
+	},
+	hyper: {
+		label: 'Hyper',
+		runtime: 'Bun',
+		port: 4113,
+		spec: ({ bun }) => ({
+			command: bun,
+			args: ['run', join(HERE, 'servers/hyper.ts')],
+			cwd: HERE,
+			env: { ...process.env, NODE_ENV: 'production' }
+		})
+	},
+	fastify: {
+		label: 'Fastify',
+		runtime: 'Node.js',
+		port: 4109,
+		spec: ({ node }) => ({
+			command: node,
+			args: [join(HERE, 'servers/fastify.mjs')],
+			cwd: HERE,
+			env: { ...process.env, NODE_ENV: 'production' }
+		})
+	},
+	koa: {
+		label: 'Koa',
+		runtime: 'Node.js',
+		port: 4110,
+		spec: ({ node }) => ({
+			command: node,
+			args: [join(HERE, 'servers/koa.mjs')],
+			cwd: HERE,
+			env: { ...process.env, NODE_ENV: 'production' }
+		})
+	},
+	express: {
+		label: 'Express',
+		runtime: 'Node.js',
+		port: 4111,
+		spec: ({ node }) => ({
+			command: node,
+			args: [join(HERE, 'servers/express.mjs')],
+			cwd: HERE,
+			env: { ...process.env, NODE_ENV: 'production' }
+		})
+	},
+	nest: {
+		label: 'Nest',
+		runtime: 'Node.js',
+		port: 4112,
+		spec: ({ node }) => ({
+			command: node,
+			args: [join(HERE, 'servers/nest.mjs')],
+			cwd: HERE,
+			env: { ...process.env, NODE_ENV: 'production' }
+		})
+	},
+	laravel: {
+		label: 'Laravel',
+		runtime: 'PHP (FrankenPHP)',
+		port: 4114,
+		readyTimeoutMs: 60_000,
+		spec: () => ({
+			command: LARAVEL_START,
+			args: [],
+			cwd: HERE,
+			env: { ...process.env, PORT: '4114' }
+		})
+	},
 	gin: {
 		label: 'Gin',
+		runtime: 'Go',
 		port: 4106,
-		spec: () => ({ command: GIN_BINARY, args: [], cwd: HERE })
+		spec: () => ({ command: GIN_BINARY, args: [], cwd: HERE, env: { ...process.env, GOMAXPROCS: '1' } })
+	},
+	echo: {
+		label: 'Echo',
+		runtime: 'Go',
+		port: 4108,
+		spec: () => ({ command: ECHO_BINARY, args: [], cwd: HERE, env: { ...process.env, GOMAXPROCS: '1' } })
 	}
 }
 
 const HELP = `
-blood-bench — compare blood-rpc, Bun.serve, Elysia, Elysia 2 RC, Hono and Gin
+blood-bench — compare blood-rpc, Bun.serve, Elysia, Elysia 2 RC, Hono, h3, Hyper, Fastify, Koa, Express, Nest, Laravel, Gin and Echo
 
 Usage:
   bun blood-bench/bench.mjs [options]
@@ -105,35 +231,37 @@ Usage:
 Options:
   --targets LIST       Comma list of: ${Object.keys(TARGETS).join(', ')} (default: all)
   --scenarios LIST     Comma list of: ${Object.keys(SCENARIOS).join(', ')} (default: all)
-  --duration SECONDS   Measured load duration per scenario (default: 5)
-  --warmup SECONDS     Warmup duration per scenario, 0 to skip (default: 2)
+  --duration SECONDS   Measured load duration per scenario (default: 3)
+  --warmup SECONDS     Warmup duration per scenario, 0 to skip (default: 1)
   --connections N      Concurrent keep-alive connections for oha (default: 64)
   --runs N             Independent server processes; median is reported (default: 3)
   --oha-threads N      oha worker threads (default: 2, leaves CPU for the server)
-  --skip-build         Reuse existing Blood/Gin binaries in blood-bench/.build
+  --skip-build         Reuse existing Blood/Gin/Echo binaries in blood-bench/.build
   --json PATH          Raw results path (default: blood-bench/results/latest.json)
   --markdown PATH      Summary path (default: blood-bench/results/latest.md)
   --no-files           Do not write JSON or Markdown files
+  --keep-going         Continue other targets/runs if one target fails (partial results kept)
   --verbose            Stream server output while running
   -h, --help           Show this help
 
 Environment:
   BLOOD_BIN            Blood compiler binary (default: blood on PATH, then ~/.blood/bin/blood)
-  BUN_BIN              Bun binary used for Bun.serve/Elysia/Hono (default: bun on PATH)
-  GO_BIN               Go toolchain used to build Gin (default: go on PATH)
+  BUN_BIN              Bun binary used for Bun-based frameworks (default: bun on PATH)
+  NODE_BIN             Node binary used for Fastify/Koa/Express/Nest (default: real node on PATH)
+  GO_BIN               Go toolchain used to build Gin/Echo (default: go on PATH)
   OHA_BIN              oha load generator binary (default: oha on PATH)
 
 Prerequisites:
-  blood (pinned in workspace.blood), bun, go (1.25+ for Gin), and oha (https://github.com/hatoo/oha).
-  Run \`bun install\` in blood-bench/ first.
+  blood (pinned in workspace.blood), bun, node (for Node frameworks), go (1.25+ for Gin/Echo),
+  and oha (https://github.com/hatoo/oha). Run \`bun install\` in blood-bench/ first.
 `.trim()
 
 function parseArgs(argv) {
 	const opts = {
 		targets: Object.keys(TARGETS),
 		scenarios: Object.keys(SCENARIOS),
-		duration: 5,
-		warmup: 2,
+		duration: 3,
+		warmup: 1,
 		connections: 64,
 		runs: 3,
 		ohaThreads: 2,
@@ -141,6 +269,8 @@ function parseArgs(argv) {
 		json: null,
 		markdown: null,
 		writeFiles: true,
+		keepGoing: false,
+		targetsExplicit: false,
 		verbose: false
 	}
 	const value = (i, flag) => {
@@ -169,6 +299,7 @@ function parseArgs(argv) {
 				process.exit(0)
 			case '--targets':
 				opts.targets = value(i++, arg).split(',').map((s) => s.trim()).filter(Boolean)
+				opts.targetsExplicit = true
 				break
 			case '--scenarios':
 				opts.scenarios = value(i++, arg).split(',').map((s) => s.trim()).filter(Boolean)
@@ -203,6 +334,9 @@ function parseArgs(argv) {
 			case '--no-files':
 				opts.writeFiles = false
 				break
+			case '--keep-going':
+				opts.keepGoing = true
+				break
 			case '--verbose':
 				opts.verbose = true
 				break
@@ -232,7 +366,36 @@ function findOnPath(name) {
 	return null
 }
 
-function findBins(needBlood, needGin) {
+function findRealNode() {
+	const explicit = findOnPath(process.env.NODE_BIN)
+	if (explicit) return explicit
+	const dirs = (process.env.PATH ?? '').split(delimiter).filter((dir) => dir && !dir.includes('bun-node'))
+	for (const dir of dirs) {
+		const candidate = join(dir, 'node')
+		if (!existsSync(candidate)) continue
+		const version = capture(candidate, ['--version'])
+		if (version?.startsWith('v')) return candidate
+	}
+	return null
+}
+
+function findToolWithFallback(envName, name) {
+	return (
+		findOnPath(process.env[envName]) ??
+		findOnPath(name) ??
+		(existsSync(join('/opt/homebrew/bin', name)) ? join('/opt/homebrew/bin', name) : null) ??
+		(existsSync(join('/usr/local/bin', name)) ? join('/usr/local/bin', name) : null)
+	)
+}
+
+function findLaravelPrereqs() {
+	return {
+		php: findToolWithFallback('PHP_BIN', 'php'),
+		composer: findToolWithFallback('COMPOSER_BIN', 'composer')
+	}
+}
+
+function findBins(needBlood, needGo, needNode, needLaravel) {
 	const blood =
 		findOnPath(process.env.BLOOD_BIN) ??
 		findOnPath('blood') ??
@@ -243,8 +406,8 @@ function findBins(needBlood, needGin) {
 		)
 	}
 	const go = findOnPath(process.env.GO_BIN) ?? findOnPath('go')
-	if (!go && needGin) {
-		throw new Error('Go toolchain not found (Gin target needs Go 1.25+). Install Go or set GO_BIN.')
+	if (!go && needGo) {
+		throw new Error('Go toolchain not found (Gin/Echo targets need Go 1.25+). Install Go or set GO_BIN.')
 	}
 	const bun =
 		findOnPath(process.env.BUN_BIN) ??
@@ -252,6 +415,16 @@ function findBins(needBlood, needGin) {
 		(process.versions.bun && existsSync(process.execPath) ? process.execPath : null)
 	if (!bun) {
 		throw new Error('Bun not found. Install Bun (https://bun.sh), or set BUN_BIN.')
+	}
+	const node = findRealNode()
+	if (!node && needNode) {
+		throw new Error('Node.js not found (Fastify/Koa/Express/Nest targets need Node). Install Node or set NODE_BIN.')
+	}
+	const { php, composer } = findLaravelPrereqs()
+	if (needLaravel && (!php || !composer)) {
+		throw new Error(
+			'Laravel target needs PHP 8.2+ and Composer. Install them (brew install php composer), or omit `laravel` via --targets.'
+		)
 	}
 	const oha = findOnPath(process.env.OHA_BIN) ?? findOnPath('oha')
 	if (!oha) {
@@ -262,13 +435,24 @@ function findBins(needBlood, needGin) {
 				'or set OHA_BIN to the binary.'
 		)
 	}
-	return { blood, bun, go, oha }
+	return { blood, bun, go, node, php, composer, oha }
 }
 
-function checkJsDeps() {
-	const missing = ['elysia', 'elysia2', 'hono'].filter(
-		(pkg) => !existsSync(join(HERE, 'node_modules', pkg, 'package.json'))
-	)
+const JS_DEPS_BY_TARGET = {
+	elysia: ['elysia'],
+	elysia2: ['elysia2'],
+	hono: ['hono'],
+	h3: ['h3'],
+	hyper: ['valibot'],
+	fastify: ['fastify'],
+	koa: ['koa', '@koa/router', '@koa/bodyparser'],
+	express: ['express'],
+	nest: ['@nestjs/core', '@nestjs/common', '@nestjs/platform-express', 'reflect-metadata', 'rxjs']
+}
+
+function checkJsDeps(targets) {
+	const required = [...new Set(targets.flatMap((target) => JS_DEPS_BY_TARGET[target] ?? []))]
+	const missing = required.filter((pkg) => !existsSync(join(HERE, 'node_modules', pkg, 'package.json')))
 	if (missing.length > 0) {
 		throw new Error(`Missing JavaScript dependencies (${missing.join(', ')}). Run \`bun install\` in blood-bench/.`)
 	}
@@ -302,16 +486,16 @@ function buildBlood(bloodBin) {
 	if (result.status !== 0) throw new Error(`blood build failed with exit code ${result.status}`)
 }
 
-function buildGin(goBin) {
+function buildGoServer(goBin, label, dir, binary) {
 	mkdirSync(BUILD_DIR, { recursive: true })
-	console.log('Building Gin server (go build)...')
-	const result = spawnSync(goBin, ['build', '-o', GIN_BINARY, '.'], {
-		cwd: GIN_DIR,
+	console.log(`Building ${label} server (go build)...`)
+	const result = spawnSync(goBin, ['build', '-o', binary, '.'], {
+		cwd: dir,
 		stdio: 'inherit',
 		env: { ...process.env, CGO_ENABLED: '0' }
 	})
 	if (result.error) throw result.error
-	if (result.status !== 0) throw new Error(`go build failed with exit code ${result.status}`)
+	if (result.status !== 0) throw new Error(`go build for ${label} failed with exit code ${result.status}`)
 }
 
 function capture(bin, args, cwd = HERE) {
@@ -339,9 +523,9 @@ async function stopServer(server) {
 	activeServer = null
 }
 
-async function waitForReady(server, base, scenario, output) {
+async function waitForReady(server, base, scenario, output, timeoutMs = READY_TIMEOUT_MS) {
 	const started = performance.now()
-	const deadline = started + READY_TIMEOUT_MS
+	const deadline = started + timeoutMs
 	const url = base + scenario.path
 	while (performance.now() < deadline) {
 		if (server.exited) {
@@ -361,7 +545,7 @@ async function waitForReady(server, base, scenario, output) {
 		}
 		await SLEEP(5)
 	}
-	throw new Error(`timed out after ${READY_TIMEOUT_MS}ms waiting for ${url}:\n${output()}`)
+	throw new Error(`timed out after ${timeoutMs}ms waiting for ${url}:\n${output()}`)
 }
 
 async function startServer(targetKey, bins, opts) {
@@ -376,7 +560,7 @@ async function startServer(targetKey, bins, opts) {
 	let logOutput = ''
 	const onData = (chunk) => {
 		const text = chunk.toString()
-		logOutput += text
+		logOutput = (logOutput + text).slice(-8000)
 		if (opts.verbose) process.stderr.write(`[${targetKey}] ${text}`)
 	}
 	child.stdout.on('data', onData)
@@ -392,14 +576,15 @@ async function startServer(targetKey, bins, opts) {
 			server.exited = { code, signal }
 			resolveExit()
 		})
-	})
-	child.once('error', (err) => {
-		server.exited = { error: err }
+		child.once('error', (err) => {
+			server.exited = { error: err }
+			resolveExit()
+		})
 	})
 	activeServer = server
 	const base = `http://127.0.0.1:${target.port}`
 	try {
-		server.startupMs = await waitForReady(server, base, SCENARIOS[opts.scenarios[0]], server.log)
+		server.startupMs = await waitForReady(server, base, READY_REQUEST, server.log, target.readyTimeoutMs)
 		return server
 	} catch (err) {
 		await stopServer(server)
@@ -407,36 +592,102 @@ async function startServer(targetKey, bins, opts) {
 	}
 }
 
-async function verifyContract(base) {
-	// Valid requests: all scenarios must answer JSON exactly like the shared contract.
-	for (const [key, scenario] of Object.entries(SCENARIOS)) {
-		const init = { method: scenario.method, headers: scenario.headers }
-		if (scenario.body !== undefined) init.body = scenario.body
-		const res = await fetch(base + scenario.path, init)
-		const text = await res.text()
-		if (res.status !== 200) {
-			throw new Error(`${key} contract check: expected 200, got ${res.status}: ${text}`)
-		}
-		let parsed
-		try {
-			parsed = JSON.parse(text)
-		} catch {
-			throw new Error(`${key} contract check: response is not JSON: ${text}`)
-		}
-		if (parsed?.message !== EXPECTED.message) {
-			throw new Error(`${key} contract check: expected ${JSON.stringify(EXPECTED)}, got ${text}`)
-		}
-	}
-	// Invalid input: every target must reject an empty name (Blood validates via rpc.Type).
-	const res = await fetch(base + SCENARIOS.post.path, {
-		method: 'POST',
-		headers: { 'content-type': 'application/json' },
-		body: BAD_BODY
+async function requestJson(base, label, init, expectedStatus) {
+	const res = await fetch(base + init.path, {
+		method: init.method,
+		headers: init.headers ?? {},
+		body: init.body
 	})
-	await res.text()
-	if (res.status !== 422) {
-		throw new Error(`validation contract check: expected 422 for an empty name, got ${res.status}`)
+	const text = await res.text()
+	const contentType = (res.headers.get('content-type') ?? '').toLowerCase()
+	if (res.status !== expectedStatus) {
+		throw new Error(`${label}: expected ${expectedStatus}, got ${res.status}: ${text}`)
 	}
+	if (!contentType.includes('application/json') && !contentType.includes('+json')) {
+		throw new Error(`${label}: expected a JSON content type, got ${JSON.stringify(contentType)}: ${text}`)
+	}
+	try {
+		return JSON.parse(text)
+	} catch {
+		throw new Error(`${label}: response is not JSON: ${text}`)
+	}
+}
+
+async function expectDeep(base, label, init, expected) {
+	const parsed = await requestJson(base, label, init, 200)
+	if (!isDeepStrictEqual(parsed, expected)) {
+		throw new Error(`${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(parsed)}`)
+	}
+	return parsed
+}
+
+async function expectStatus(base, label, init, expectedStatus) {
+	return requestJson(base, label, init, expectedStatus)
+}
+
+const listReq = (input = {}) => ({
+	method: 'GET',
+	path: `/rpc/todos.list?input=${encodeURIComponent(JSON.stringify(input))}`,
+	headers: {}
+})
+const getReq = (id) => ({
+	method: 'GET',
+	path: `/rpc/todos.get?input=${encodeURIComponent(JSON.stringify({ id }))}`,
+	headers: {}
+})
+const postReq = (path, body) => ({
+	method: 'POST',
+	path,
+	headers: JSON_HEADERS,
+	body: JSON.stringify(body)
+})
+
+async function resetState(base, label = 'todos.reset') {
+	const parsed = await expectDeep(
+		base,
+		label,
+		{ method: 'POST', path: '/rpc/todos.reset', headers: JSON_HEADERS, body: '{}' },
+		{ count: TODOS_SEED_COUNT }
+	)
+	return parsed
+}
+
+async function verifyContract(base) {
+	await resetState(base)
+	// Reads: list (all + filter), get, 404, 422.
+	await expectDeep(base, 'list all', listReq({}), SEED_TODOS)
+	await expectDeep(base, 'list done=true', listReq({ done: true }), SEED_TODOS.filter((todo) => todo.done))
+	await expectDeep(base, 'list done=false', listReq({ done: false }), SEED_TODOS.filter((todo) => !todo.done))
+	await expectDeep(base, 'get 42', getReq(42), SEED_TODOS[41])
+	await expectDeep(base, 'get 41', getReq(41), SEED_TODOS[40])
+	await expectStatus(base, 'get missing', getReq(999999), 404)
+	await expectStatus(base, 'get invalid id', getReq('x'), 422)
+	await expectStatus(base, 'get missing input', { method: 'GET', path: '/rpc/todos.get', headers: {} }, 422)
+	// Writes: add with validation + 100-char boundary.
+	await expectDeep(base, 'add valid', postReq('/rpc/todos.add', { title: 'buy milk' }), {
+		id: 101,
+		title: 'buy milk',
+		done: false
+	})
+	await expectStatus(base, 'add empty title', postReq('/rpc/todos.add', { title: '' }), 422)
+	await expectStatus(base, 'add 101-char title', postReq('/rpc/todos.add', { title: 'a'.repeat(101) }), 422)
+	await expectDeep(base, 'add 100-char title', postReq('/rpc/todos.add', { title: 'a'.repeat(100) }), {
+		id: 102,
+		title: 'a'.repeat(100),
+		done: false
+	})
+	// Update + missing + invalid.
+	await expectDeep(base, 'finish 41', postReq('/rpc/todos.finish', { id: 41 }), {
+		...SEED_TODOS[40],
+		done: true
+	})
+	await expectStatus(base, 'finish missing', postReq('/rpc/todos.finish', { id: 999999 }), 404)
+	await expectStatus(base, 'finish invalid id', postReq('/rpc/todos.finish', { id: 'x' }), 422)
+	await expectStatus(base, 'finish negative id', postReq('/rpc/todos.finish', { id: -1 }), 422)
+	// Reset restores the seed state.
+	await resetState(base, 'todos.reset (restore)')
+	await expectStatus(base, 'added todo cleared after reset', getReq(101), 404)
+	await expectDeep(base, 'finish undone after reset', getReq(41), SEED_TODOS[40])
 }
 
 function ohaArgs(scenario, url, seconds, opts) {
@@ -583,25 +834,64 @@ function collectMeta(bins, opts) {
 		versions: {
 			blood: bins.blood ? capture(bins.blood, ['--version'], REPO) : null,
 			bun: capture(bins.bun, ['--version']),
+			node: bins.node ? capture(bins.node, ['--version']) : null,
 			go: bins.go ? capture(bins.go, ['version']) : null,
 			runner: process.versions.bun ? `bun ${process.versions.bun}` : `node ${process.version}`,
 			oha: capture(bins.oha, ['--version']),
 			elysia: pkg('elysia'),
 			elysia2: pkg('elysia2'),
 			hono: pkg('hono'),
-			gin: ginVersion()
+			h3: pkg('h3'),
+			hyper: vendorVersion('vendor/hyper-core/package.json'),
+			fastify: pkg('fastify'),
+			koa: pkg('koa'),
+			express: pkg('express'),
+			nest: pkg('@nestjs/core'),
+			valibot: pkg('valibot'),
+			gin: goModuleVersion(GIN_DIR, 'github.com/gin-gonic/gin'),
+			echo: goModuleVersion(ECHO_DIR, 'github.com/labstack/echo/v4'),
+			php: bins.php ? (capture(bins.php, ['--version'])?.split('\n')[0] ?? null) : null,
+			composer: bins.composer ? (capture(bins.composer, ['--version'])?.split('\n')[0] ?? null) : null,
+			laravel: laravelVersion(),
+			frankenphp: frankenphpVersion()
 		}
 	}
 }
 
-function ginVersion() {
+function vendorVersion(relPath) {
 	try {
-		const mod = readFileSync(join(GIN_DIR, 'go.mod'), 'utf8')
-		const match = mod.match(/github\.com\/gin-gonic\/gin\s+(v\S+)/)
+		return JSON.parse(readFileSync(join(HERE, relPath), 'utf8')).version ?? null
+	} catch {
+		return null
+	}
+}
+
+function goModuleVersion(dir, module) {
+	try {
+		const mod = readFileSync(join(dir, 'go.mod'), 'utf8')
+		const escaped = module.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+		const match = mod.match(new RegExp(`${escaped}\\s+(v\\S+)`))
 		return match ? match[1] : null
 	} catch {
 		return null
 	}
+}
+
+function laravelVersion() {
+	try {
+		const lock = JSON.parse(readFileSync(join(LARAVEL_BUILD, 'app/composer.lock'), 'utf8'))
+		const framework = lock.packages?.find((pkg) => pkg.name === 'laravel/framework')?.version
+		const octane = lock.packages?.find((pkg) => pkg.name === 'laravel/octane')?.version
+		if (!framework) return null
+		return `${framework} (Octane ${octane ?? '?'})`
+	} catch {
+		return null
+	}
+}
+
+function frankenphpVersion() {
+	const out = capture(join(LARAVEL_BUILD, 'bin/frankenphp'), ['version'])
+	return out?.split('\n')[0] ?? null
 }
 
 function rotate(list, by) {
@@ -618,6 +908,8 @@ function summarize(raw) {
 	for (const [key, target] of Object.entries(raw.targets)) {
 		const summary = {
 			label: target.label,
+			runtime: target.runtime,
+			errors: target.errors ?? [],
 			startupMs: median(target.startupMs),
 			peakRssMb: median(target.peakRssMb),
 			finalRssMb: median(target.finalRssMb),
@@ -625,6 +917,10 @@ function summarize(raw) {
 		}
 		for (const [scKey, sc] of Object.entries(target.scenarios)) {
 			const runs = sc.runs
+			if (runs.length === 0) {
+				summary.scenarios[scKey] = { failed: true, runCount: 0 }
+				continue
+			}
 			const non2xx = runs.reduce((a, r) => a + r.non2xx, 0)
 			summary.scenarios[scKey] = {
 				rps: median(runs.map((r) => r.rps)),
@@ -671,12 +967,24 @@ function renderMarkdown(summary, opts, targetKeys, scenarioKeys) {
 	lines.push(`- **OS:** ${summary.meta.os}`)
 	lines.push(`- **Blood:** ${summary.meta.versions.blood ?? '—'}`)
 	lines.push(`- **Bun:** ${summary.meta.versions.bun ?? '—'}`)
+	lines.push(`- **Node:** ${summary.meta.versions.node ?? '—'}`)
 	lines.push(`- **Runner:** ${summary.meta.versions.runner ?? '—'}`)
 	lines.push(`- **Elysia:** ${summary.meta.versions.elysia ?? '—'}`)
 	lines.push(`- **Elysia 2 RC:** ${summary.meta.versions.elysia2 ?? '—'}`)
 	lines.push(`- **Hono:** ${summary.meta.versions.hono ?? '—'}`)
+	lines.push(`- **h3:** ${summary.meta.versions.h3 ?? '—'}`)
+	lines.push(`- **Hyper:** ${summary.meta.versions.hyper ?? '—'}`)
+	lines.push(`- **Fastify:** ${summary.meta.versions.fastify ?? '—'}`)
+	lines.push(`- **Koa:** ${summary.meta.versions.koa ?? '—'}`)
+	lines.push(`- **Express:** ${summary.meta.versions.express ?? '—'}`)
+	lines.push(`- **Nest:** ${summary.meta.versions.nest ?? '—'}`)
 	lines.push(`- **Gin:** ${summary.meta.versions.gin ?? '—'}`)
+	lines.push(`- **Echo:** ${summary.meta.versions.echo ?? '—'}`)
 	lines.push(`- **Go:** ${summary.meta.versions.go ?? '—'}`)
+	lines.push(`- **Laravel:** ${summary.meta.versions.laravel ?? '—'}`)
+	lines.push(`- **FrankenPHP:** ${summary.meta.versions.frankenphp ?? '—'}`)
+	lines.push(`- **PHP:** ${summary.meta.versions.php ?? '—'}`)
+	lines.push(`- **Composer:** ${summary.meta.versions.composer ?? '—'}`)
 	lines.push(`- **oha:** ${summary.meta.versions.oha ?? '—'}`)
 	if (summary.meta.gitCommit) lines.push(`- **Commit:** ${summary.meta.gitCommit}`)
 	lines.push('')
@@ -688,9 +996,11 @@ function renderMarkdown(summary, opts, targetKeys, scenarioKeys) {
 	)
 	lines.push(`- \`oha\` runs with ${opts.ohaThreads} worker ${opts.ohaThreads === 1 ? 'thread' : 'threads'} to leave CPU for the server.`)
 	lines.push(
-		'- Bun.serve, Elysia, Elysia 2 RC and Hono run on Bun; blood-rpc (Blood `--release`) and Gin (`go build`) are native binaries.'
+		'- Bun (JIT via `bun run`): Bun.serve, Elysia, Elysia 2 RC, Hono, h3, Hyper (MINIMAL_SECURITY). Node.js: Fastify, Koa, Express, Nest. Native: blood-rpc (Blood `--release`), Gin and Echo (`go build`, GOMAXPROCS=1). PHP: Laravel (Octane + FrankenPHP worker).'
 	)
-	lines.push('- All targets answer identical requests: valid input returns 200 JSON, an empty name returns 422.')
+	lines.push(
+		'- Contract checks before each run: seeded todo list/get/filter, add + finish writes, 100-char title boundary, 422 invalid input, 404 missing todo, and reset restore.'
+	)
 	lines.push('- Load generator `oha` runs on the same machine; treat numbers as comparative, not maximum capacity.')
 	lines.push('')
 	lines.push('## Throughput and latency (median)')
@@ -699,14 +1009,18 @@ function renderMarkdown(summary, opts, targetKeys, scenarioKeys) {
 		const scenario = SCENARIOS[scKey]
 		lines.push(`### ${scenario.label}`)
 		lines.push('')
-		lines.push('| Target | Requests/sec | p50 (ms) | p95 (ms) | p99 (ms) | p99.9 (ms) | Response MB/s | Success |')
-		lines.push('|---|---:|---:|---:|---:|---:|---:|---:|')
+		lines.push('| Target | Runtime | Requests/sec | p50 (ms) | p95 (ms) | p99 (ms) | p99.9 (ms) | Response MB/s | Success |')
+		lines.push('|---|---|---:|---:|---:|---:|---:|---:|---:|')
 		for (const targetKey of targetKeys) {
 			const target = summary.targets[targetKey]
 			const s = target.scenarios[scKey]
+			if (s.failed || typeof s.rps !== 'number') {
+				lines.push(`| ${target.label} | ${target.runtime} | — | — | — | — | — | — | FAILED |`)
+				continue
+			}
 			const ok = s.non2xx === 0 ? '100%' : `${fmtNum(s.successRate * 100)}% (${s.non2xx} bad)`
 			lines.push(
-				`| ${target.label} | ${fmtInt(s.rps)} | ${fmtMs(s.latencyMs.p50)} | ${fmtMs(s.latencyMs.p95)} | ` +
+				`| ${target.label} | ${target.runtime} | ${fmtInt(s.rps)} | ${fmtMs(s.latencyMs.p50)} | ${fmtMs(s.latencyMs.p95)} | ` +
 					`${fmtMs(s.latencyMs.p99)} | ${fmtMs(s.latencyMs.p999)} | ${fmtNum(s.responseThroughputMBps, 2)} | ${ok} |`
 			)
 		}
@@ -727,29 +1041,52 @@ function renderMarkdown(summary, opts, targetKeys, scenarioKeys) {
 	}
 	lines.push('## Process overhead (median)')
 	lines.push('')
-	lines.push('| Target | Startup to first 200 (ms) | Peak RSS (MB) | RSS after run (MB) |')
-	lines.push('|---|---:|---:|---:|')
+	lines.push('| Target | Runtime | Startup to first 200 (ms) | Peak RSS (MB) | RSS after run (MB) |')
+	lines.push('|---|---|---:|---:|---:|')
 	for (const targetKey of targetKeys) {
 		const t = summary.targets[targetKey]
 		lines.push(
-			`| ${t.label} | ${fmtNum(t.startupMs, 1)} | ${fmtNum(t.peakRssMb, 1)} | ${fmtNum(t.finalRssMb, 1)} |`
+			`| ${t.label} | ${t.runtime} | ${fmtNum(t.startupMs, 1)} | ${fmtNum(t.peakRssMb, 1)} | ${fmtNum(t.finalRssMb, 1)} |`
 		)
 	}
 	lines.push('')
 	lines.push(
-		'Peak RSS is sampled every 200 ms while the process serves warmup and measured traffic. ' +
-			'Startup includes process launch and the first successful contract request.'
+		'Peak RSS is sampled every 200 ms from the main server process after readiness while it serves warmup and measured traffic; ' +
+			'multi-process workers are not summed. Startup is process launch to the first 200 response (before contract verification).'
 	)
 	lines.push('')
+	const failedTargets = targetKeys.filter((key) => (summary.targets[key].errors ?? []).length > 0)
+	if (failedTargets.length > 0) {
+		lines.push('## Failures')
+		lines.push('')
+		for (const key of failedTargets) {
+			const t = summary.targets[key]
+			for (const error of t.errors) {
+				lines.push(`- **${t.label}:** ${error.split('\n')[0]}`)
+			}
+		}
+		lines.push('')
+	}
 	return lines.join('\n')
 }
 
 async function main() {
 	const opts = parseArgs(process.argv.slice(2))
+	if (!opts.targetsExplicit && opts.targets.includes('laravel')) {
+		const { php, composer } = findLaravelPrereqs()
+		if (!php || !composer) {
+			console.warn(
+				'Warning: skipping Laravel target (PHP 8.2+ and Composer not found; see blood-bench/servers/laravel/README.md)'
+			)
+			opts.targets = opts.targets.filter((target) => target !== 'laravel')
+		}
+	}
 	const needsBlood = opts.targets.includes('blood')
-	const needsGin = opts.targets.includes('gin')
-	const bins = findBins(needsBlood, needsGin)
-	checkJsDeps()
+	const needsGo = opts.targets.some((target) => GO_TARGETS.includes(target))
+	const needsNode = opts.targets.some((target) => NODE_TARGETS.includes(target))
+	const needsLaravel = opts.targets.includes('laravel')
+	const bins = findBins(needsBlood, needsGo, needsNode, needsLaravel)
+	checkJsDeps(opts.targets)
 	if (needsBlood) {
 		if (!opts.skipBuild) {
 			buildBlood(bins.blood)
@@ -757,11 +1094,37 @@ async function main() {
 			throw new Error(`--skip-build set but ${BLOOD_BINARY} does not exist; build it once before using it`)
 		}
 	}
-	if (needsGin) {
+	const goTargets = [
+		{ key: 'gin', label: 'Gin', dir: GIN_DIR, binary: GIN_BINARY },
+		{ key: 'echo', label: 'Echo', dir: ECHO_DIR, binary: ECHO_BINARY }
+	]
+	for (const target of goTargets) {
+		if (!opts.targets.includes(target.key)) continue
 		if (!opts.skipBuild) {
-			buildGin(bins.go)
-		} else if (!existsSync(GIN_BINARY)) {
-			throw new Error(`--skip-build set but ${GIN_BINARY} does not exist; build it once before using it`)
+			buildGoServer(bins.go, target.label, target.dir, target.binary)
+		} else if (!existsSync(target.binary)) {
+			throw new Error(`--skip-build set but ${target.binary} does not exist; build it once before using it`)
+		}
+	}
+	if (needsLaravel) {
+		const ready =
+			existsSync(join(LARAVEL_BUILD, 'bin/frankenphp')) &&
+			existsSync(join(LARAVEL_BUILD, 'app/artisan')) &&
+			existsSync(join(LARAVEL_BUILD, 'app/Caddyfile.bench'))
+		if (!ready) {
+			if (opts.skipBuild) {
+				throw new Error(
+					`--skip-build set but Laravel is not set up; run ${LARAVEL_SETUP} once before using it`
+				)
+			}
+			console.log('Setting up Laravel Octane + FrankenPHP (first run downloads Laravel and FrankenPHP)...')
+			const env = {
+				...process.env,
+				PATH: `${dirname(bins.php)}:${dirname(bins.composer)}:${process.env.PATH ?? ''}`
+			}
+			const result = spawnSync('bash', [LARAVEL_SETUP], { cwd: HERE, stdio: 'inherit', env })
+			if (result.error) throw result.error
+			if (result.status !== 0) throw new Error(`Laravel setup failed with exit code ${result.status}`)
 		}
 	}
 
@@ -771,6 +1134,11 @@ async function main() {
 		connections: opts.connections,
 		runs: opts.runs,
 		ohaThreads: opts.ohaThreads,
+		targetCooldownMs: TARGET_COOLDOWN_MS,
+		scenarioCooldownMs: SCENARIO_COOLDOWN_MS,
+		bunMode: 'jit (bun run)',
+		hyperSecurity: 'MINIMAL_SECURITY',
+		goMaxProcs: 1,
 		targets: opts.targets,
 		scenarios: opts.scenarios
 	}
@@ -782,10 +1150,12 @@ async function main() {
 	for (const key of opts.targets) {
 		raw.targets[key] = {
 			label: TARGETS[key].label,
+			runtime: TARGETS[key].runtime,
 			port: TARGETS[key].port,
 			startupMs: [],
 			peakRssMb: [],
 			finalRssMb: [],
+			errors: [],
 			scenarios: Object.fromEntries(
 				opts.scenarios.map((sc) => [sc, { runs: [] }])
 			)
@@ -809,21 +1179,29 @@ async function main() {
 	})
 
 	for (let run = 0; run < opts.runs; run++) {
-		const targetOrder = rotate(opts.targets, run)
-		const scenarioOrder = run % 2 === 0 ? opts.scenarios : [...opts.scenarios].reverse()
-		for (const targetKey of targetOrder) {
+		const step = Math.max(1, Math.floor(opts.targets.length / opts.runs))
+		const targetOrder = rotate(opts.targets, run * step)
+		for (let orderIndex = 0; orderIndex < targetOrder.length; orderIndex++) {
+			const targetKey = targetOrder[orderIndex]
+			if ((raw.targets[targetKey].errors ?? []).length > 0) continue
 			const target = TARGETS[targetKey]
 			const runLabel = `[run ${run + 1}/${opts.runs}] ${target.label}`
-			console.log(`${runLabel}: starting on :${target.port}`)
-			const server = await startServer(targetKey, bins, opts)
-			const sampler = startRssSampler(server.child.pid)
-			const base = `http://127.0.0.1:${target.port}`
+			const scenarioOrder =
+				(run + orderIndex) % 2 === 0 ? opts.scenarios : [...opts.scenarios].reverse()
+			let server = null
+			let sampler = null
 			try {
+				console.log(`${runLabel}: starting on :${target.port}`)
+				server = await startServer(targetKey, bins, opts)
+				sampler = startRssSampler(server.child.pid)
+				const base = `http://127.0.0.1:${target.port}`
 				await verifyContract(base)
 				raw.targets[targetKey].startupMs.push(server.startupMs)
-				for (const scKey of scenarioOrder) {
+				for (let scIndex = 0; scIndex < scenarioOrder.length; scIndex++) {
+					const scKey = scenarioOrder[scIndex]
 					const scenario = SCENARIOS[scKey]
 					const url = base + scenario.path
+					await resetState(base, `${target.label} ${scKey} reset`)
 					if (opts.warmup > 0) {
 						console.log(`${runLabel} · ${scKey}: warming up ${opts.warmup}s`)
 						const warmRaw = await runOha(bins.oha, scenario, url, opts.warmup, opts)
@@ -848,15 +1226,23 @@ async function main() {
 						`${runLabel} · ${scKey}: ${fmtInt(metrics.rps)} req/s, ` +
 							`p50 ${fmtMs(metrics.latencyMs.p50)} ms, p99 ${fmtMs(metrics.latencyMs.p99)} ms`
 					)
+					if (scIndex + 1 < scenarioOrder.length) await SLEEP(SCENARIO_COOLDOWN_MS)
 				}
+			} catch (err) {
+				if (!opts.keepGoing) throw err
+				const message = String(err?.message ?? err)
+				raw.targets[targetKey].errors.push(message)
+				console.error(`${runLabel}: FAILED: ${message.split('\n')[0]}`)
 			} finally {
-				const rss = sampler.stop()
-				if (rss.peakRssMb > 0) {
-					raw.targets[targetKey].peakRssMb.push(rss.peakRssMb)
-					raw.targets[targetKey].finalRssMb.push(rss.finalRssMb)
+				if (sampler) {
+					const rss = sampler.stop()
+					if (rss.peakRssMb > 0) {
+						raw.targets[targetKey].peakRssMb.push(rss.peakRssMb)
+						raw.targets[targetKey].finalRssMb.push(rss.finalRssMb)
+					}
 				}
-				await stopServer(server)
-				await SLEEP(250)
+				if (server) await stopServer(server)
+				await SLEEP(TARGET_COOLDOWN_MS)
 			}
 		}
 	}
@@ -876,6 +1262,8 @@ async function main() {
 		console.log(`Wrote ${jsonPath}`)
 		console.log(`Wrote ${mdPath}`)
 	}
+	const failed = Object.values(summary.targets).some((target) => (target.errors ?? []).length > 0)
+	if (failed) process.exitCode = 1
 }
 
 main().catch(async (err) => {

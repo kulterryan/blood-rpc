@@ -96,7 +96,7 @@ The repo pins its Blood version in `workspace.blood`, and `blood` downloads that
 
 ## ⚖️ Benchmarks
 
-[`blood-bench`](blood-bench) compares blood-rpc with Bun.serve, ElysiaJS (1.4 and 2.0 RC), HonoJS and Gin on identical validated JSON endpoints: throughput, p50/p95/p99 latency, startup time and peak RSS, measured with `oha`. See [`blood-bench/README.md`](blood-bench/README.md) for the current results, what is being tested, and how to reproduce them:
+[`blood-bench`](blood-bench) compares blood-rpc with the frameworks Hyper benchmarks — Bun.serve, ElysiaJS (1.4 and 2.0 RC), HonoJS, h3, Hyper, Fastify, Koa, Express, Nest, Laravel, Gin and Echo — on the same realistic todo CRUD RPC API (list, get, add, finish with validation and bounded in-memory state): throughput, p50/p95/p99 latency, startup time and peak RSS, measured with `oha`. See [`blood-bench/README.md`](blood-bench/README.md) for the current results, what is being tested, and how to reproduce them:
 
 ```sh
 cd blood-bench && bun install && bun run bench

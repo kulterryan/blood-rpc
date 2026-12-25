@@ -1,16 +1,28 @@
-/// The contract the benchmark relies on, without opening a socket.
+/// The todo CRUD contract the benchmark relies on, without opening a socket.
 namespace bench.bench_tests
 
-priv bundle Stack = { bench.App.Bench, rpc.Http, http.Call.Loopback }
+priv bundle Stack = { bench.Store.Memory, bench.App.Bench, rpc.Http, http.Call.Loopback }
 
 const JSON: str = "Content-Type: application/json"
 
-test "the benchmark contract answers valid calls and rejects empty names" {
+test "the todos CRUD contract answers reads, writes and errors" {
     provide { Stack } {
-        let post = http.call(.Post, "/rpc/greet", JSON, "{\"name\":\"world\"}")
-        assert post.status == 200 && post.body is .Text(text) && text == "{\"message\":\"hello world\"}"
-        let get = http.call(.Get, "/rpc/hello?input=%7B%22name%22%3A%22world%22%7D")
-        assert get.status == 200 && get.body is .Text(text) && text == "{\"message\":\"hello world\"}"
-        assert http.call(.Post, "/rpc/greet", JSON, "{\"name\":\"\"}").status == 422
+        let reset = http.call(.Post, "/rpc/todos.reset", JSON, "{}")
+        assert reset.status == 200 && reset.body is .Text(text) && text == "{\"count\":100}"
+
+        let list = http.call(.Get, "/rpc/todos.list?input=%7B%7D")
+        assert list.status == 200 && list.body is .Text(text) && text.contains("\"id\":1,")
+
+        let get = http.call(.Get, "/rpc/todos.get?input=%7B%22id%22%3A42%7D")
+        assert get.status == 200 && get.body is .Text(text) && text == "{\"id\":42,\"title\":\"todo 42\",\"done\":true}"
+
+        let add = http.call(.Post, "/rpc/todos.add", JSON, "{\"title\":\"buy milk\"}")
+        assert add.status == 200 && add.body is .Text(text) && text == "{\"id\":101,\"title\":\"buy milk\",\"done\":false}"
+
+        let fin = http.call(.Post, "/rpc/todos.finish", JSON, "{\"id\":41}")
+        assert fin.status == 200 && fin.body is .Text(text) && text == "{\"id\":41,\"title\":\"todo 41\",\"done\":true}"
+
+        assert http.call(.Get, "/rpc/todos.get?input=%7B%22id%22%3A999999%7D").status == 404
+        assert http.call(.Post, "/rpc/todos.add", JSON, "{\"title\":\"\"}").status == 422
     }
 }

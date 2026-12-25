@@ -1,0 +1,77 @@
+/// Bounded in-memory store with the same ring-buffer semantics as the other servers.
+namespace bench
+
+pub service Store {
+    fn list(done: Option<bool>) -> Vec<Todo>
+    fn get(id: u64) -> Todo fails { NotFound }
+    fn add(title: str) -> Todo
+    fn finish(id: u64) -> Todo fails { NotFound }
+    fn reset() -> u64
+}
+
+pub layer Store.Memory: Store {
+    let state: Shared<Mutex<State>> = Shared.new_mutex(State { todos: seed(), next_id: 101 })
+
+    fn list(done: Option<bool>) -> Vec<Todo> {
+        Shared.with_mutex(state, { s =>
+            match done {
+                .Some(d) => s.todos.filter { t => t.done == d },
+                .None => s.todos.clone(),
+            }
+        })
+    }
+
+    fn get(id: u64) -> Todo fails { NotFound } {
+        let found = Shared.with_mutex(state, { s => s.todos.find { t => t.id == id } })
+        found ?? fail NotFound {}
+    }
+
+    fn add(title: str) -> Todo {
+        Shared.with_mutex(state, { mut s =>
+            let id = s.next_id
+            s.next_id += 1
+            let todo = Todo { id: id, title: title.clone(), done: false }
+            if s.todos.len() < MAX_TODOS {
+                s.todos.push(todo.clone())
+            } else {
+                let idx = (id - 1) % MAX_TODOS
+                s.todos[idx] = todo.clone()
+            }
+            todo
+        })
+    }
+
+    fn finish(id: u64) -> Todo fails { NotFound } {
+        let found = Shared.with_mutex(state, { mut s =>
+            for t in mut s.todos {
+                if t.id == id { t.done = true }
+            }
+            s.todos.find { t => t.id == id }
+        })
+        found ?? fail NotFound {}
+    }
+
+    fn reset() -> u64 {
+        Shared.with_mutex(state, { mut s =>
+            s.todos = seed()
+            s.next_id = 101
+            SEED_COUNT
+        })
+    }
+}
+
+priv const SEED_COUNT: u64 = 100
+priv const MAX_TODOS: u64 = 200
+
+priv fn seed() -> Vec<Todo> {
+    let out: Vec<Todo> = []
+    for i in 1..101 {
+        out.push(Todo { id: i, title: "todo $i", done: i % 2 == 0 })
+    }
+    out
+}
+
+priv struct State {
+    priv todos: Vec<Todo> = [],
+    priv next_id: u64 = 101,
+}

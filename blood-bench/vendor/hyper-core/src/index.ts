@@ -1,0 +1,232 @@
+/**
+ * `@hyper/core` — modular, Bun-first HTTP framework.
+ */
+
+export { VERSION } from "./routing/hyper.ts"
+
+// Core types & augmentation surfaces
+export type {
+  AppConfig,
+  AppContext,
+  AppLike,
+  BunFileLike,
+  BunRouteHandler,
+  BunRouteValue,
+  BunRoutes,
+  ErrorRegistry,
+  GroupConfigEntry,
+  HandlerReturn,
+  HttpMethod,
+  HyperApp,
+  Infer,
+  InternalHandlerCtx,
+  PlainRouterConfig,
+  RequestArgs,
+  Route,
+  RouteCapabilities,
+  RouteExample,
+  RouteGroup,
+  RouteHandler,
+  RouteMeta,
+} from "./types.ts"
+
+// Runtime
+export { app } from "./runtime/app.ts"
+export {
+  type ChainRunner,
+  type Middleware,
+  type MiddlewareArgs,
+  applyMiddleware,
+  compileChain,
+  middlewareTag,
+  onError,
+  onFinish,
+  onStart,
+  onSuccess,
+  tagMiddleware,
+} from "./runtime/middleware.ts"
+export type { HyperPlugin } from "./runtime/plugins.ts"
+export type { ListenOptions } from "./runtime/server.ts"
+
+// Routing
+export {
+  HYPER_BUILDER_BRAND,
+  HYPER_PLUGIN_EXTEND,
+  Hyper,
+  hyper,
+  type HyperBuilderLike,
+  type HyperOptions,
+  type HyperPluginExtension,
+  type InferSchema,
+  type PathParams,
+  type RouteOpts,
+  type UseArg,
+  type VerbHandler,
+} from "./routing/hyper.ts"
+export {
+  RouteBuilder,
+  type BuilderState,
+  type HandlerCtx,
+  type InferIn,
+  type TypedRoute,
+} from "./routing/route.ts"
+export * as route from "./routing/verbs.ts"
+export {
+  GroupBuilder,
+  fromPlainRouter,
+  group,
+  joinPaths,
+  lazy,
+  type LazyGroup,
+  type PlainRouter,
+} from "./routing/group.ts"
+export {
+  resource,
+  type ResourceHandlers,
+  type ResourceMethod,
+  type ResourceOptions,
+} from "./routing/resource.ts"
+
+// HTTP Primitives
+export {
+  BODY_RUNTIME,
+  limitBody,
+  parseBodyAuto,
+  parseJsonBody,
+  payloadTooLarge,
+  readBytesBody,
+  readTextBody,
+} from "./http/request.ts"
+export {
+  type SseEvent,
+  type SseInit,
+  type TypedResponse,
+  accepted,
+  badRequest,
+  coerce,
+  conflict,
+  created,
+  errorResponse,
+  forbidden,
+  html,
+  jsonResponse,
+  noContent,
+  notFound,
+  ok,
+  redirect,
+  sse,
+  stream,
+  text,
+  tooManyRequests,
+  unauthorized,
+  unprocessable,
+} from "./http/response.ts"
+export { acceptsEncoding } from "./http/accept.ts"
+export { type ClientIpOptions, clientIp, setClientIp, trackServer } from "./http/client-ip.ts"
+export { type FileOptions, file } from "./http/file.ts"
+export {
+  generateRequestId,
+  getRequestId,
+  isSafeRequestId,
+  resolveRequestId,
+  setRequestId,
+} from "./http/request-id.ts"
+export { requestPathname } from "./http/url.ts"
+export {
+  WS_RUNTIME,
+  type WsCloseCtx,
+  type WsErrorCtx,
+  type WsEventCtx,
+  type WsMessageCtx,
+  type WsRouteOpts,
+  type WsServerOptions,
+  type WsSocket,
+  type WsSocketData,
+} from "./http/ws.ts"
+
+// Security & Errors
+export {
+  DEFAULT_BODY_LIMIT_BYTES,
+  DEFAULT_MAX_JSON_DEPTH,
+  DEFAULT_RESPONSE_HEADERS,
+  DEFAULT_SECURITY,
+  FORBIDDEN_JSON_KEYS,
+  MINIMAL_SECURITY,
+  PrototypePollutionError,
+  SUPPRESSED_HEADERS,
+  type SecurityDefaults,
+  applyDefaultHeaders,
+  assertJsonDepth,
+  assertNoProtoKeys,
+} from "./security/defaults.ts"
+export { type HyperErrorInit, HyperError, asHyperError, createError } from "./security/error.ts"
+export {
+  type ErrorFormatter,
+  type ProblemInit,
+  type ProblemJsonOptions,
+  problem,
+  problemJson,
+} from "./security/problem.ts"
+export { errorWireStatus, isClientError } from "./security/client-error.ts"
+export { etag, timingSafeEqualStr, xxh3 } from "./security/hash.ts"
+export { timeoutError, withTimeout } from "./security/timeout.ts"
+
+// Schema & Context
+export {
+  type StandardSchemaV1,
+  type StandardSchemaV1Issue,
+  type StandardSchemaV1Props,
+  type StandardSchemaV1Result,
+  SchemaValidationError,
+  isStandardSchema,
+  isThenable,
+  parseStandard,
+  parseStandardSync,
+} from "./schema/standard.ts"
+export {
+  ENV_PLUGIN_NAME,
+  EnvParseError,
+  SECRET_PATHS,
+  type EnvConfig,
+  type EnvConfigLike,
+  currentEnv,
+  defineEnv,
+  getSecretPaths,
+  markSecrets,
+  parseEnv,
+  secret,
+  useEnv,
+  withEnv,
+} from "./schema/env.ts"
+export { type DecorateFactory, type DeriveFactory, decorate, derive } from "./schema/context.ts"
+
+// Standalone Tooling
+export { type InvokeInput, type InvokeResult, invoke } from "./tooling/invoke.ts"
+export { type TestOverrides, testApp } from "./tooling/test.ts"
+export {
+  type ClientManifest,
+  type CoreOpenAPIVersion,
+  type JsonSchemaConverter,
+  type MCPManifest,
+  type MCPTool,
+  type ManifestConfig,
+  type OpenAPIManifest,
+  type OpenAPIManifestConfig,
+  type OpenAPIOperation,
+  type OpenAPIParam,
+  type ProjectedRoute,
+  type RouteSource,
+  type SchemaDescriptor,
+  projectRoute,
+  projectRoutes,
+  toClientManifest,
+  toMCPManifest,
+  toOpenAPI,
+} from "./tooling/projection.ts"
+export { type ExampleResult, runExamples } from "./tooling/example.ts"
+export type {
+  InferRouterCtx,
+  InferRouterInputs,
+  InferRouterOutputs,
+  RouterLike,
+} from "./tooling/infer.ts"
