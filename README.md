@@ -132,4 +132,6 @@ test "a missing todo is a typed not_found" {
 
 🩸 Written in [Blood](https://blood-lang.org). Sweat and tears not included. 🩸
 
+[MIT](LICENSE) licensed.
+
 </div>
