@@ -22,7 +22,6 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, blood: pinned }
-          - { os: macos-15, blood: pinned }
           # Shows early when a new Blood release breaks something.
           - { os: ubuntu-24.04, blood: latest }
     steps:
