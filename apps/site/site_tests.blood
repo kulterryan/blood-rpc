@@ -8,6 +8,7 @@ priv fn fixture() -> str {
         "  \"settings\": {",
         "    \"connections\": 64,",
         "    \"runs\": 3,",
+        "    \"scenarios\": [\"get\", \"add\", \"update\", \"list\"],",
         "    \"targets\": [\"hono\", \"blood\", \"elysia\"]",
         "  },",
         "  \"targets\": {",
@@ -50,6 +51,25 @@ priv fn fixture() -> str {
     std.text.join(lines, "\n")
 }
 
+/// The same fixture with a consistent `stream` scenario added to settings and every target.
+priv fn with_stream() -> str {
+    let results = fixture()
+    let blood_update = "\"update\": {\"rps\": 100, \"latencyMs\": {\"p50\": 0.1, \"p95\": 0.2, \"p99\": 0.3, \"p999\": 0.4}, \"successRate\": 1},"
+    let elysia_update = "\"update\": {\"rps\": 200, \"latencyMs\": {\"p50\": 0.5, \"p95\": 0.6, \"p99\": 0.7, \"p999\": 0.8}, \"successRate\": 1},"
+    let hono_update = "\"update\": {\"rps\": 400, \"latencyMs\": {\"p50\": 0.5, \"p95\": 0.6, \"p99\": 0.7, \"p999\": 0.8}, \"successRate\": 1},"
+    results
+        .replace("\"scenarios\": [\"get\", \"add\", \"update\", \"list\"]", "\"scenarios\": [\"get\", \"add\", \"update\", \"list\", \"stream\"]")
+        .replace(blood_update, "${blood_update}\n        \"stream\": {\"rps\": 50000, \"latencyMs\": {\"p50\": 0.1, \"p95\": 0.2, \"p99\": 0.3, \"p999\": 0.4}, \"successRate\": 1},")
+        .replace(elysia_update, "${elysia_update}\n        \"stream\": {\"rps\": 10000, \"latencyMs\": {\"p50\": 0.5, \"p95\": 0.6, \"p99\": 0.7, \"p999\": 0.8}, \"successRate\": 1},")
+        .replace(hono_update, "${hono_update}\n        \"stream\": {\"rps\": 25000, \"latencyMs\": {\"p50\": 0.5, \"p95\": 0.6, \"p99\": 0.7, \"p999\": 0.8}, \"successRate\": 1},")
+}
+
+/// `with_stream()` with one target's `stream` scenario removed.
+priv fn missing_stream_target() -> str {
+    let hono_stream = "        \"stream\": {\"rps\": 25000, \"latencyMs\": {\"p50\": 0.5, \"p95\": 0.6, \"p99\": 0.7, \"p999\": 0.8}, \"successRate\": 1},\n"
+    with_stream().replace(hono_stream, "")
+}
+
 priv fn hole(results: str, name: str) -> str fails { site.Broken } {
     for (key, value) in site.values(results)? {
         if key == name { return value.clone() }
@@ -85,9 +105,9 @@ test "numbers get thousands separators and fixed rounding" {
 
 test "benchmark rows and charts come from the results JSON" {
     let results = fixture()
-    let post = hole(results, "bench_post")?
+    let add = hole(results, "bench_add")?
     let expected = "<tr class=\"self\"><th scope=\"row\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-drop\"/></svg>blood-rpc</th><td class=\"rps\">222,731</td><td>0.247 ms</td><td>0.504 ms</td><td>0.632 ms</td><td>0.760 ms</td><td class=\"rss\">2.5 MB</td></tr>\n<tr><th scope=\"row\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-elysia\"/></svg>Elysia &amp; co</th><td class=\"rps\">999</td><td>0.500 ms</td><td>0.600 ms</td><td>0.700 ms</td><td>0.800 ms</td><td class=\"rss\">101.9 MB</td></tr>\n<tr><th scope=\"row\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-flame\"/></svg>Hono &lt;3</th><td class=\"rps\">1,235</td><td>0.500 ms</td><td>0.600 ms</td><td>0.700 ms</td><td>0.800 ms</td><td class=\"rss\">51.8 MB</td></tr>"
-    assert post == expected
+    assert add == expected
     let get = hole(results, "bench_get")?
     assert get.contains("<tr class=\"self\"><th scope=\"row\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-drop\"/></svg>blood-rpc</th><td class=\"rps\">200,000</td><td>0.123 ms</td><td>1.235 ms</td><td>10.000 ms</td><td>0.001 ms</td><td class=\"rss\">2.5 MB</td></tr>")
     assert hole(results, "bench_success")? == "99.5%"
@@ -103,6 +123,30 @@ test "benchmark rows and charts come from the results JSON" {
     assert charts.contains("<figcaption><b>todos.list</b> <span>List 100 todos as JSON</span></figcaption>")
     assert charts.contains("<li class=\"self\" style=\"--share:25.0%\"><span class=\"who\">blood-rpc</span><span class=\"bar\"></span><span class=\"rps\">100</span></li>")
     assert charts.contains("<li style=\"--share:100.0%\"><span class=\"who\">Hono &lt;3</span><span class=\"bar\"></span><span class=\"rps\">400</span></li>")
+    assert !charts.contains("todos.watch")
+    assert charts.split("<figure class=\"chart\">").len() == 5
+}
+
+test "stream chart is optional and requires data for every target" {
+    let results = with_stream()
+    let charts = hole(results, "bench_charts")?
+    assert charts.split("<figure class=\"chart\">").len() == 6
+    assert charts.contains("<figcaption><b>todos.watch</b> <span>Stream 100 todos over SSE</span></figcaption>")
+    assert charts.contains("<li class=\"self\" style=\"--share:100.0%\"><span class=\"who\">blood-rpc</span><span class=\"bar\"></span><span class=\"rps\">50,000</span></li>")
+    assert charts.contains("<li style=\"--share:50.0%\"><span class=\"who\">Hono &lt;3</span><span class=\"bar\"></span><span class=\"rps\">25,000</span></li>")
+    assert charts.contains("<li style=\"--share:20.0%\"><span class=\"who\">Elysia &amp; co</span><span class=\"bar\"></span><span class=\"rps\">10,000</span></li>")
+    let list_at = charts.find("<figcaption><b>todos.list</b>") ?? fail site.Broken { why: "no todos.list chart" }
+    let watch_at = charts.find("<figcaption><b>todos.watch</b>") ?? fail site.Broken { why: "no todos.watch chart" }
+    assert watch_at > list_at
+
+    // Targets alone mark the stream scenario as present, even if settings omits it.
+    let target_only = results.replace("\"scenarios\": [\"get\", \"add\", \"update\", \"list\", \"stream\"]", "\"scenarios\": [\"get\", \"add\", \"update\", \"list\"]")
+    assert hole(target_only, "bench_charts")?.contains("todos.watch")
+
+    // A stream scenario in settings or one target must have data on all of them.
+    let settings_only = fixture().replace("\"scenarios\": [\"get\", \"add\", \"update\", \"list\"]", "\"scenarios\": [\"get\", \"add\", \"update\", \"list\", \"stream\"]")
+    assert (try site.values(settings_only)).is_err()
+    assert (try site.values(missing_stream_target())).is_err()
 }
 
 test "missing benchmark data fails Broken" {
@@ -124,14 +168,21 @@ test "the site builds from the README as it is" {
         assert home.contains("One const, a stream of answers")
         assert home.contains("r.<span class=\"function\">stream</span>(TICKS)")
         assert home.contains("data: {<span class=\"string\">\"n\"</span>:<span class=\"number\">0</span>}")
-        assert home.contains("<code>todos.watch</code> streams 100 todos over SSE")
+        assert home.contains("<code>todos.watch</code> streaming scenario")
+        assert home.contains("The committed results cover the four CRUD scenarios")
         assert home.contains("Canonical JSON-RPC 2.0")
         assert home.contains("JSON-RPC requests sent to <code>todos.add</code> at <code>POST /rpc</code>")
         assert home.contains("{\"jsonrpc\":\"2.0\",\"result\":{\"id\":1,\"title\":\"buy milk\",\"done\":false},\"id\":1}")
         assert home.contains("{\"code\":-32602,\"message\":\"Invalid params\",\"data\":{\"code\":\"invalid_input\",\"message\":\"field `title`: expected Title, found Str at byte 9\"}}")
         assert home.contains("Error -32602") && !home.contains("Rejected 422")
+        assert home.contains("-32602 Invalid params") && home.contains("preserved in <code>error.data</code>")
+        assert home.contains("rpc.Observer") && home.contains("get_view")
+        assert home.contains("todos.add</th>") && !home.contains("POST JSON")
+        assert home.contains("todos.get</th>") && !home.contains("GET query")
+        assert !home.contains("bench_add")
         assert home.contains("v0.2.0") && !home.contains("v0.1.2")
         assert home.contains("tree/v0.2.0")
+        assert home.contains("typed JSON-RPC 2.0 and SSE for Blood")
         let guide = site.guide(layout, std.sys.Fs.read_text("apps/site/templates/guide.html")?, readme)?
         assert guide.contains("<h2 id=\"install\">")
         assert guide.contains("<li><a href=\"#install\">Install</a></li>")

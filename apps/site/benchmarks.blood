@@ -5,7 +5,7 @@ namespace site
 pub fn values(results: str) -> Vec<(str, str)> fails { Broken } {
     let doc = parse(results)?
     [
-        ("bench_post", rows(doc, "add")?),
+        ("bench_add", rows(doc, "add")?),
         ("bench_get", rows(doc, "get")?),
         ("bench_success", success(doc)?),
         ("bench_startup", startup(doc)?),
@@ -170,7 +170,61 @@ priv fn charts(doc: std.json.Value) -> str fails { Broken } {
     parts.push(figure(doc, "add", "todos.add", "Create a todo")?)
     parts.push(figure(doc, "update", "todos.finish", "Mark a todo done")?)
     parts.push(figure(doc, "list", "todos.list", "List 100 todos as JSON")?)
+    if has_stream(doc)? {
+        parts.push(figure(doc, "stream", "todos.watch", "Stream 100 todos over SSE")?)
+    }
     std.text.join(parts, "\n")
+}
+
+/// Whether the results include the optional `stream` scenario, in settings or any target.
+priv fn has_stream(doc: std.json.Value) -> bool fails { Broken } {
+    let settings = field(doc, "settings", "results")?
+    match settings.get_view("scenarios") {
+        .Some(listed) => if list_has(listed.to_owned(), "stream") { return true },
+        .None => (),
+    }
+    let targets = field(doc, "targets", "results")?
+    match targets {
+        .Object { values, .. } => {
+            for i in 0..values.len() {
+                let target = values.get(i).clone()
+                match target.get_view("scenarios") {
+                    .Some(scenarios) => if object_has_key(scenarios.to_owned(), "stream") { return true },
+                    .None => (),
+                }
+            }
+            false
+        }
+        _ => fail Broken { why: "results.targets is not an object" },
+    }
+}
+
+priv fn list_has(v: std.json.Value, wanted: str) -> bool {
+    match v {
+        .List { items } => {
+            for i in 0..items.len() {
+                let item = items.get(i).clone()
+                match item {
+                    .Str { value } => if value == wanted { return true },
+                    _ => (),
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+priv fn object_has_key(v: std.json.Value, wanted: str) -> bool {
+    match v {
+        .Object { keys, .. } => {
+            for i in 0..keys.len() {
+                if keys.get(i).clone() == wanted { return true }
+            }
+            false
+        }
+        _ => false,
+    }
 }
 
 priv struct Ranked {

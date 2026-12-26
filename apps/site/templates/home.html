@@ -62,8 +62,8 @@
   <div class="wrap">
     <div class="pitch">
       <h1>blood-rpc</h1>
-      <p class="pill"><svg class="icon" aria-hidden="true"><use href="#i-drop"/></svg>Typed RPC for Blood</p>
-      <p class="lede">A small RPC framework for <a href="https://blood-lang.org">Blood</a>. One type. Server and client. Same bloodline. Benchmarked head to head against Elysia and Hono.</p>
+      <p class="pill"><svg class="icon" aria-hidden="true"><use href="#i-drop"/></svg>Typed JSON-RPC 2.0 + SSE for Blood</p>
+      <p class="lede">A small RPC framework for <a href="https://blood-lang.org">Blood</a>. One type. Server and client. Same bloodline. Speaks JSON-RPC 2.0 with typed SSE streams, benchmarked head to head against 13 other frameworks.</p>
       <div class="actions">
         <a class="button" href="guide/#install">Install v0.2.0</a>
         <a class="button quiet" href="https://github.com/kulterryan/blood-rpc">View on GitHub</a>
@@ -71,10 +71,10 @@
     </div>
     <div class="bench-panel">
       <table class="bench-table">
-        <caption class="vh">POST JSON throughput, latency and peak memory for blood-rpc, Elysia and Hono</caption>
+        <caption class="vh">Create a todo: todos.add JSON-RPC throughput, latency and peak memory for blood-rpc, Elysia and Hono</caption>
         <thead>
           <tr>
-            <th scope="col" class="method"><svg class="icon" aria-hidden="true"><use href="#i-cube"/></svg>POST JSON</th>
+            <th scope="col" class="method"><svg class="icon" aria-hidden="true"><use href="#i-cube"/></svg>todos.add</th>
             <th scope="col" class="rps">Req/s <span aria-hidden="true">↑</span></th>
             <th scope="col">p50</th>
             <th scope="col">p95</th>
@@ -83,14 +83,14 @@
             <th scope="col">Peak RSS</th>
           </tr>
         </thead>
-        <tbody>{{bench_post}}</tbody>
+        <tbody>{{bench_add}}</tbody>
       </table>
       <hr class="bench-rule">
       <table class="bench-table">
-        <caption class="vh">GET query throughput, latency and peak memory for blood-rpc, Elysia and Hono</caption>
+        <caption class="vh">Read one todo: todos.get JSON-RPC throughput, latency and peak memory for blood-rpc, Elysia and Hono</caption>
         <thead>
           <tr>
-            <th scope="col" class="method"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>GET query</th>
+            <th scope="col" class="method"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>todos.get</th>
             <th scope="col" class="rps">Req/s <span aria-hidden="true">↑</span></th>
             <th scope="col">p50</th>
             <th scope="col">p95</th>
@@ -126,7 +126,7 @@
 <section class="benchmarks" id="benchmarks">
   <div class="wrap">
     <h2>Every framework, same endpoints</h2>
-    <p>Fourteen servers, one todo API, identical contracts checked before every run. Requests per second, higher is better. The load generator shares the machine, so read these as comparative, not as maximum capacity. <a href="https://github.com/kulterryan/blood-rpc/tree/main/blood-bench">How it's measured</a></p>
+    <p>Fourteen targets, one todo API over JSON-RPC 2.0 at <code>POST /rpc</code>, identical contracts checked before every run. Requests per second, higher is better. The load generator shares the machine, so read these as comparative, not as maximum capacity. <a href="https://github.com/kulterryan/blood-rpc/tree/main/blood-bench">How it's measured</a></p>
     <div class="charts">{{bench_charts}}</div>
   </div>
 </section>
@@ -159,7 +159,7 @@
     <div class="split intro">
       <div>
         <h2>Screened before transfusion</h2>
-        <p>The type system is the validator. Put the rule on the type, and bad input is turned away before your handler runs.</p>
+        <p>The type system is the validator. Put the rule on the type, and bad input is turned away before your handler runs. Invalid input becomes JSON-RPC <code>-32602 Invalid params</code>, with the typed <code>rpc.Error</code> preserved in <code>error.data</code>.</p>
       </div>
       <figure class="code"><figcaption>The rule</figcaption>{{rule}}</figure>
     </div>
@@ -182,7 +182,7 @@
 <section class="wrap split lab">
   <div>
     <h2>Lab tests need no socket</h2>
-    <p>Provide <code>rpc.Call.Loopback</code> and the same client runs against your app in memory.</p>
+    <p>Provide <code>rpc.Call.Loopback</code> and the same client runs against your app in memory. <code>rpc.Http</code> also wants an <code>rpc.Observer</code>; <code>Noop</code> keeps test logs quiet.</p>
     <p>Failures keep their type too. What a handler raises with <code>fail rpc.not_found(..)</code> is the same <code>rpc.Error</code> the caller gets back, code and message included.</p>
   </div>
   <div class="stack">
@@ -196,8 +196,8 @@
     <div>
       <h2>One const, a stream of answers</h2>
       <p>Some answers don't fit in one value. A <code>stream</code> procedure shares its <code>const</code> the same way: the server emits typed items with <code>out.send(..)</code>, and the client reads them as Server-Sent Events.</p>
-      <p><code>api.collect</code> waits for the whole stream; <code>api.stream</code> hands each item to a callback, and returning <code>false</code> stops early. The same <code>rpc.Error</code> travels in the JSON-RPC error's <code>data</code>, and OpenAPI lists streams under <code>text/event-stream</code>. Handlers finish before the response opens, so streaming is buffered SSE for finite result sets: no live producers or subscriptions yet.</p>
-      <p>The same contract is benchmarked too: <code>todos.watch</code> streams 100 todos over SSE in <a href="https://github.com/kulterryan/blood-rpc/tree/main/blood-bench">blood-bench</a>, alongside the CRUD scenarios, across blood-rpc and 13 other frameworks.</p>
+      <p><code>api.collect</code> waits for the whole stream; <code>api.stream</code> hands each item to a callback, and returning <code>false</code> stops early. The same <code>rpc.Error</code> travels in the JSON-RPC error's <code>data</code>, <code>out.fail(err)</code> ends a stream with a terminal <code>event: error</code>, and OpenAPI lists streams under <code>text/event-stream</code>. Handlers finish before the response opens, so streaming is buffered SSE for finite result sets: no live producers or subscriptions yet.</p>
+      <p><a href="https://github.com/kulterryan/blood-rpc/tree/main/blood-bench">blood-bench</a> includes a <code>todos.watch</code> streaming scenario: 100 todos over SSE across all 14 targets. The committed results cover the four CRUD scenarios.</p>
       <figure class="code wraps"><figcaption>What goes over the wire</figcaption>{{stream_wire}}</figure>
     </div>
     <div class="stack">
@@ -209,12 +209,12 @@
 
 <section class="wrap donor">
   <h2>Universal donor</h2>
-  <p>Blood clients share the <code>const</code>. Everything else gets JSON-RPC 2.0 over HTTP, plus an OpenAPI 3.1 document for the native path endpoints that the server writes itself.</p>
+  <p>Blood clients share the <code>const</code>. Everything else gets JSON-RPC 2.0 over HTTP, plus an OpenAPI 3.1 document for <code>/rpc</code> and the native path endpoints that the server writes itself.</p>
   <dl class="routes">
     <div><dt><b>POST</b> /rpc</dt><dd>Canonical JSON-RPC 2.0: one procedure, a batch, or a notification. Streams answer with Server-Sent Events.</dd></div>
     <div><dt><b>POST</b> /rpc/{name}</dt><dd>Native convenience: the JSON body is the input.</dd></div>
     <div><dt><b>GET</b> /rpc/{name}?input={json}</dt><dd>Native convenience: calls a query or stream. Mutations refuse <code>GET</code>.</dd></div>
-    <div><dt><b>GET</b> /openapi.json</dt><dd>OpenAPI 3.1 for the native path endpoints, ready for the OpenAPI tools of your language.</dd></div>
+    <div><dt><b>GET</b> /openapi.json</dt><dd>OpenAPI 3.1 covering <code>/rpc</code> and the native path endpoints, ready for the OpenAPI tools of your language.</dd></div>
   </dl>
 </section>
 
@@ -230,7 +230,8 @@
     </div>
     <ul>
       <li>You need Blood 0.0.23 or later.</li>
-      <li>A runtime trap in a handler, such as an index out of bounds, stops the whole server.</li>
+      <li>A runtime trap in a handler, like an index out of bounds or integer overflow, stops the whole server and cannot be caught by <code>rpc</code>. Use forms that fail instead (<code>get_view</code>, <code>checked_add</code>); <code>rpc.Observer</code> sees typed failures, not traps.</li>
+      <li><code>rpc.Http</code> needs an <code>rpc.Observer</code>: use <code>rpc.Observer.Stderr</code>, <code>rpc.Observer.Noop</code>, or your own layer.</li>
       <li>Streams are buffered server-to-client SSE; live producers and subscriptions are not there yet.</li>
       <li>Blood asks you to approve what the package may touch. The guide has the exact grants.</li>
     </ul>

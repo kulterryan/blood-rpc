@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>blood-rpc guide</title>
+    <meta name="description" content="Install blood-rpc and write your first typed procedures, handlers, clients, streams and tests in Blood.">
+    <meta property="og:title" content="blood-rpc guide">
+    <meta property="og:description" content="Install blood-rpc and write your first typed procedures, handlers, clients, streams and tests in Blood.">
+    <meta property="og:type" content="website">
+    <meta name="theme-color" content="#0a0204">
+    <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+    <link rel="preload" href="../fonts/go-mono-bold.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="../site.css">
+    <script src="../copy.js" defer></script>
+    <script src="../tabs.js" defer></script>
+  </head>
+  <body class="guide">
+    <a class="skip" href="#main">Skip to content</a>
+    <p class="notice">
+      <span class="wrap"><strong>Early pre-alpha.</strong> So is Blood itself. Don't use it in production, or you'll be the one bleeding.</span>
+    </p>
+    <header class="top">
+      <div class="wrap">
+        <a class="brand" href="../">
+          <svg viewBox="0 0 20 27" width="15" height="20" aria-hidden="true"><path d="M10 0c3.500 6.500 10 12 10 17a10 10 0 0 1-20 0C0 12 6.500 6.500 10 0Z" fill="currentColor"/></svg>
+          blood-rpc
+        </a>
+        <nav aria-label="Main">
+          <a href="../#benchmarks">Benchmarks</a>
+          <a href="../guide/" aria-current="page">Guide</a>
+          <a class="wide" href="https://github.com/kulterryan/blood-rpc/tree/main/examples/todo">Example</a>
+          <a href="https://github.com/kulterryan/blood-rpc">GitHub</a>
+        </nav>
+      </div>
+    </header>
+    <main id="main">
+<div class="wrap guide-grid">
+  <nav class="toc" aria-label="On this page">
+    <ul>
+<li><a href="#first-drop">First drop</a></li>
+<li><a href="#install">Install</a></li>
+<li><a href="#take-a-bite">Take a bite</a></li>
+<li><a href="#benchmarks">Benchmarks</a></li>
+<li><a href="#procedures">Procedures</a></li>
+<li><a href="#handlers">Handlers</a></li>
+<li><a href="#calling">Calling</a></li>
+<li><a href="#streaming">Streaming</a></li>
+<li><a href="#in-the-bloodstream">In the bloodstream</a></li>
+<li><a href="#before-you-bleed">Before you bleed</a></li>
+</ul>
+  </nav>
+  <article class="prose">
+    <h1>Guide</h1>
+<h2 id="first-drop">🩸 First drop</h2>
+<div class="code"><pre tabindex="0"><code><span class="keyword">namespace</span> hello
+
+<span class="keyword">@derive</span>(std.<span class="type">Json</span>, rpc.<span class="type">Type</span>)
+<span class="keyword">struct</span> <span class="type">Hello</span> { name: <span class="type">str</span> }
+
+<span class="keyword">const</span> GREET: rpc.<span class="type">Proc</span>&lt;<span class="type">Hello</span>, <span class="type">str</span>&gt; = rpc.<span class="function">query</span>(<span class="string">"greet"</span>)
+
+<span class="keyword">layer</span> <span class="type">App</span>.<span class="type">Live</span>: rpc.<span class="type">App</span> {
+    <span class="keyword">fn</span> <span class="function">routes</span>(<span class="keyword">mut</span> r: rpc.<span class="type">Router</span>, req: http.<span class="type">Request</span>) <span class="keyword">fails</span> { rpc.<span class="type">Error</span> } {
+        r.<span class="function">on</span>(GREET) { who =&gt; <span class="string">"hi ${who.name}"</span> }?
+    }
+}
+
+<span class="keyword">pub</span> <span class="keyword">fn</span> <span class="function">main</span>() <span class="keyword">fails</span> { std.sys.<span class="type">IoError</span>, http.<span class="type">RouteConflict</span> } {
+    <span class="keyword">provide</span> { std.sys.<span class="type">Host</span>, <span class="type">App</span>.<span class="type">Live</span>, rpc.<span class="type">Http</span>, rpc.<span class="type">Observer</span>.<span class="type">Stderr</span> } { rpc.<span class="function">serve</span>(<span class="number">7373</span>)? }
+}
+</code></pre></div>
+<div class="code"><pre tabindex="0"><code>$ curl --json <span class="string">'{"jsonrpc":"2.0","method":"greet","params":{"name":"ada"},"id":1}'</span> http://<span class="number">127.0.0.1</span>:<span class="number">7373</span>/rpc
+{<span class="string">"jsonrpc"</span>:<span class="string">"2.0"</span>,<span class="string">"result"</span>:<span class="string">"hi ada"</span>,<span class="string">"id"</span>:<span class="number">1</span>}
+</code></pre></div>
+<ul>
+<li>🧬 <strong>Shared DNA.</strong> A procedure is a <code>const</code>. The server answers it and the client calls it, so they can&#39;t disagree, and nothing is generated.</li>
+<li>🧾 <strong>Speaks JSON-RPC 2.0.</strong> Standard method calls, batches, notifications and integer error codes, with the typed <code>rpc.Error</code> preserved in <code>error.data</code>.</li>
+<li>💉 <strong>Screened before transfusion.</strong> The type system is the validator: <code>type Title = str where self.len() &gt; 0</code> is checked before your handler runs.</li>
+<li>🫀 <strong>Handlers are plain closures.</strong> They can capture variables, use services and <code>fail</code>.</li>
+<li>🧪 <strong>Lab tests need no socket.</strong> The same client runs against the app in memory.</li>
+<li>🌊 <strong>Streams with types.</strong> A <code>stream</code> procedure emits typed items as Server-Sent Events.</li>
+<li>🌍 <strong>Universal donor.</strong> OpenAPI for every other language, at <code>/openapi.json</code>.</li>
+</ul>
+<aside class="warning"><p>🚑 Blood is early pre-alpha, and so is this. Don&#39;t use it in production, or you&#39;ll be the one bleeding.</p>
+</aside>
+<h2 id="install">💉 Install</h2>
+<p>You need Blood 0.0.23 or later. Start a project with <code>blood new hello &amp;&amp; cd hello</code>, then make its <code>package.blood</code>:</p>
+<div class="code"><pre tabindex="0"><code><span class="type">Package</span> {
+    name: <span class="string">"hello"</span>
+    version: <span class="string">"0.1.0"</span>
+    entry: <span class="string">"hello.main"</span>
+    deps: [
+        <span class="type">Dep</span> {
+            name: <span class="string">"rpc"</span>
+            source: .<span class="type">Git</span> { url: <span class="string">"https://github.com/kulterryan/blood-rpc.git"</span>, tag: <span class="string">"v0.2.0"</span>, path: <span class="string">"rpc"</span> }
+            caps: [.<span class="type">Clock</span>, .<span class="type">Fs</span>, .<span class="type">Net</span>, .<span class="type">Process</span>, .<span class="type">Random</span>, .<span class="type">Scheduler</span>, .<span class="type">Stdio</span>]
+        }
+    ]
+    grants: [
+        <span class="type">Grant</span> { via: [<span class="string">"rpc"</span>, <span class="string">"http"</span>], caps: [.<span class="type">Clock</span>, .<span class="type">Fs</span>, .<span class="type">Net</span>, .<span class="type">Process</span>, .<span class="type">Random</span>, .<span class="type">Scheduler</span>] }
+        <span class="type">Grant</span> { via: [<span class="string">"rpc"</span>, <span class="string">"http"</span>, <span class="string">"schedule"</span>], caps: [.<span class="type">Clock</span>] }
+        <span class="type">Grant</span> { via: [<span class="string">"rpc"</span>, <span class="string">"http"</span>, <span class="string">"tls"</span>], caps: [.<span class="type">Fs</span>] }
+        <span class="type">Grant</span> { via: [<span class="string">"rpc"</span>, <span class="string">"http"</span>, <span class="string">"tls.io"</span>], caps: [.<span class="type">Fs</span>, .<span class="type">Net</span>] }
+    ]
+}
+</code></pre></div>
+<p>The <code>caps</code> and <code>grants</code> are Blood asking you to approve what a downloaded package may touch. <code>rpc</code> needs them because it serves HTTP. Now paste the program above into <code>main.blood</code> and run it:</p>
+<div class="code"><pre tabindex="0"><code>blood pkg lock
+blood run
+</code></pre></div>
+<h2 id="take-a-bite">🧛 Take a bite</h2>
+<p><a href="https://github.com/kulterryan/blood-rpc/blob/main/examples/todo"><code>examples/todo</code></a> is a todo server with validation, a token guard, a client and tests. In a clone of this repo:</p>
+<div class="code"><pre tabindex="0"><code>blood pkg fetch              <span class="comment"># once, for the dependencies</span>
+blood test
+blood run todo.main          <span class="comment"># the server</span>
+blood run todo.client.main   <span class="comment"># in another terminal</span>
+blood run site.preview.main  <span class="comment"># this project's website, at http://127.0.0.1:4321</span>
+</code></pre></div>
+<p>The repo pins its Blood version in <code>workspace.blood</code>, and <code>blood</code> downloads that version if you don&#39;t have it. No Blood yet? Run <code>sh install.sh</code> in the clone. Want to help? Read <a href="CONTRIBUTING.md">CONTRIBUTING.md</a>.</p>
+<h2 id="benchmarks">⚖️ Benchmarks</h2>
+<p><a href="blood-bench"><code>blood-bench</code></a> compares blood-rpc with the frameworks Hyper benchmarks — Bun.serve, ElysiaJS (1.4 and 2.0 RC), HonoJS, h3, Hyper, Fastify, Koa, Express, Nest, Laravel, Gin and Echo — on the same realistic todo CRUD + SSE streaming RPC API (list, get, add, finish, and watch streaming, with validation and bounded in-memory state): throughput, p50/p95/p99 latency, startup time and peak RSS, measured with <code>oha</code>. See <a href="blood-bench/README.md"><code>blood-bench/README.md</code></a> for the current results, what is being tested, and how to reproduce them:</p>
+<div class="code"><pre tabindex="0"><code>cd blood-bench &amp;&amp; bun install &amp;&amp; bun run bench
+</code></pre></div>
+<h2 id="procedures">🧬 Procedures</h2>
+<p>Put the types and procedures in a file that server and clients share:</p>
+<div class="code"><pre tabindex="0"><code><span class="keyword">type</span> <span class="type">Title</span> = <span class="type">str</span> <span class="keyword">where</span> <span class="keyword">self</span>.<span class="function">len</span>() &gt;= <span class="number">1</span> &amp;&amp; <span class="keyword">self</span>.<span class="function">len</span>() &lt;= <span class="number">100</span>
+
+<span class="keyword">@derive</span>(std.<span class="type">Json</span>, rpc.<span class="type">Type</span>)
+<span class="keyword">struct</span> <span class="type">NewTodo</span> { title: <span class="type">Title</span> }
+
+<span class="keyword">const</span> LIST: rpc.<span class="type">Proc</span>&lt;rpc.<span class="type">Empty</span>, <span class="type">Vec</span>&lt;<span class="type">Todo</span>&gt;&gt; = rpc.<span class="function">query</span>(<span class="string">"todos.list"</span>, <span class="string">"Lists the todos."</span>)
+<span class="keyword">const</span> ADD: rpc.<span class="type">Proc</span>&lt;<span class="type">NewTodo</span>, <span class="type">Todo</span>&gt; = rpc.<span class="function">mutation</span>(<span class="string">"todos.add"</span>, <span class="string">"Adds a todo."</span>)
+</code></pre></div>
+<p>A <code>query</code> only reads, so it also answers <code>GET</code>. A <code>mutation</code> answers <code>POST</code> only. <code>rpc.Empty</code> means &quot;nothing&quot;. Inputs and outputs derive <code>std.Json</code> and <code>rpc.Type</code>. A <code>stream</code> answers with any number of outputs as Server-Sent Events; see <a href="#-streaming">Streaming</a>.</p>
+<h2 id="handlers">🫀 Handlers</h2>
+<div class="code"><pre tabindex="0"><code>r.<span class="function">on</span>(ADD) { input =&gt; <span class="type">Store</span>.<span class="function">add</span>(input.title) }?
+r.<span class="function">on</span>(GET) { input =&gt; <span class="type">Store</span>.<span class="function">find</span>(input.id) ?? <span class="keyword">fail</span> rpc.<span class="function">not_found</span>(<span class="string">"no todo ${input.id}"</span>) }?
+</code></pre></div>
+<p>Don&#39;t forget the <code>?</code>: it carries a handler&#39;s failure to the client. <code>routes</code> runs once per call and only the called procedure&#39;s handler runs, so keep work out of the space between handlers.</p>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>To</th>
+<th>Write</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>fail</td>
+<td><code>rpc.bad_request</code>, <code>unauthorized</code>, <code>forbidden</code>, <code>not_found</code>, <code>conflict</code>, <code>invalid_input</code>, <code>too_many_requests</code>, <code>internal_error</code>, <code>unavailable</code></td>
+</tr>
+<tr>
+<td>hide internal detail</td>
+<td><code>rpc.internal_cause(&quot;db timeout&quot;)</code> sends <code>&quot;Internal error&quot;</code> to the client and logs the detail to the observer</td>
+</tr>
+<tr>
+<td>custom JSON-RPC error</td>
+<td><code>rpc.app_error(1234, &quot;teapot&quot;).with_data(std.json.Value.from_u64(42))</code></td>
+</tr>
+<tr>
+<td>attach detail or override code</td>
+<td><code>rpc.not_found(&quot;..&quot;).with_detail(&quot;server-side only&quot;)</code>, <code>.with_rpc_code(-32100)</code></td>
+</tr>
+<tr>
+<td>stream items</td>
+<td><code>r.stream(TICKS) { move input, out =&gt; out.send(Tick { n: 0 }) }?</code></td>
+</tr>
+<tr>
+<td>fail a stream after items</td>
+<td><code>out.fail(rpc.not_found(&quot;stopped early&quot;))</code> sends a terminal <code>event: error</code> frame</td>
+</tr>
+<tr>
+<td>read a header</td>
+<td><code>req.header(&quot;X-Name&quot;)</code>, <code>req.bearer()</code></td>
+</tr>
+<tr>
+<td>split up an app</td>
+<td>a function: <code>fn todos(mut r: rpc.Router) needs { Store } fails { rpc.Error }</code>, called as <code>todos(mut r)?</code></td>
+</tr>
+<tr>
+<td>guard a group</td>
+<td><code>if r.calls(&quot;admin.&quot;) { require_admin(req)? }</code>, above the group</td>
+</tr>
+<tr>
+<td>allow browsers</td>
+<td><code>rpc.Http.Cors([&quot;https://app.example.com&quot;])</code> instead of <code>rpc.Http</code></td>
+</tr>
+<tr>
+<td>listen beyond this machine</td>
+<td><code>rpc.serve_on(http.ANY_ADDR, 7373)?</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="errors-and-observation">🛡️ Errors and observation</h3>
+<p><code>rpc.Http</code> and <code>rpc.Http.Cors</code> need an <code>rpc.Observer</code> layer. Provide <code>rpc.Observer.Stderr</code> to log failures to standard error, <code>rpc.Observer.Noop</code> to silence them, or a custom layer that records or forwards <code>ErrorEvent</code>s. Every protocol error, handler failure, unknown method, and <strong>suppressed notification failure</strong> is reported with its source, method, wire code, message, domain code, and optional <code>detail</code>. <code>detail</code> from <code>rpc.Error.with_detail</code> or <code>rpc.internal_cause</code> is server-side only and never appears in a response.</p>
+<p><code>rpc.internal_error(message)</code> sends <code>message</code> to the client, so keep secrets out of it; use <code>rpc.internal_cause(detail)</code> for a safe <code>&quot;Internal error&quot;</code> response with the detail sent only to the observer. <code>rpc.app_error(code, message)</code> returns an application-defined JSON-RPC code, and <code>.with_data(value)</code> adds structured data to the domain error inside <code>error.data</code>.</p>
+<h2 id="calling">📞 Calling</h2>
+<div class="code"><pre tabindex="0"><code><span class="keyword">let</span> api = rpc.<span class="type">Client</span>.<span class="function">new</span>(<span class="string">"http://127.0.0.1:7373"</span>).<span class="function">with_bearer</span>(token)
+<span class="keyword">let</span> todo = api.<span class="function">call</span>(ADD, <span class="type">NewTodo</span> { title: <span class="type">Title</span>(<span class="string">"buy milk"</span>) })?
+</code></pre></div>
+<p>Streaming procedures use <code>api.stream</code> or <code>api.collect</code>; see <a href="#-streaming">Streaming</a>. Send a notification with <code>api.notify(ADD, NewTodo { ... })?</code>: the server runs it without a response, while transport-level HTTP rejections still fail on the client.</p>
+<p>Batches keep typed calls together and return results in the order of their non-notification calls:</p>
+<div class="code"><pre tabindex="0"><code><span class="keyword">let</span> results = api.<span class="function">batch</span>([
+    rpc.<span class="function">batch_call</span>(GET, <span class="type">ById</span> { id: <span class="number">1</span> }),
+    rpc.<span class="function">batch_notify</span>(FINISH, <span class="type">ById</span> { id: <span class="number">1</span> }),
+    rpc.<span class="function">batch_call</span>(LIST, <span class="type">Filter</span> {}),
+])?
+<span class="keyword">let</span> todo = results[<span class="number">0</span>].result&lt;<span class="type">Todo</span>&gt;()?
+<span class="keyword">let</span> list = results[<span class="number">1</span>].result&lt;<span class="type">Vec</span>&lt;<span class="type">Todo</span>&gt;&gt;()?
+</code></pre></div>
+<p>A failed call raises the handler&#39;s own <code>rpc.Error</code>, with its <code>code</code> and <code>message</code>. <a href="https://github.com/kulterryan/blood-rpc/blob/main/examples/todo/client.blood"><code>client.blood</code></a> shows the layers a program provides. In a test, provide <code>rpc.Call.Loopback</code>:</p>
+<div class="code"><pre tabindex="0"><code><span class="keyword">test</span> <span class="string">"a missing todo is a typed not_found"</span> {
+    <span class="keyword">provide</span> { <span class="type">Store</span>.<span class="type">Memory</span>, <span class="type">App</span>.<span class="type">Live</span>, rpc.<span class="type">Http</span>, rpc.<span class="type">Call</span>.<span class="type">Loopback</span>, rpc.<span class="type">Observer</span>.<span class="type">Noop</span> } {
+        <span class="keyword">let</span> r = <span class="keyword">try</span> rpc.<span class="type">Client</span>.<span class="function">new</span>(<span class="string">"http://local"</span>).<span class="function">call</span>(GET, <span class="type">ById</span> { id: <span class="number">9</span> })
+        <span class="keyword">assert</span> r.<span class="function">err</span>() == .<span class="type">Some</span>(rpc.<span class="function">not_found</span>(<span class="string">"no todo 9"</span>))
+    }
+}
+</code></pre></div>
+<h2 id="streaming">🌊 Streaming</h2>
+<p>A streaming procedure is declared like any other, with <code>rpc.stream</code> instead of <code>rpc.query</code> or <code>rpc.mutation</code>. Its handler receives its input and an <code>rpc.Emitter</code> to send each item to:</p>
+<div class="code"><pre tabindex="0"><code><span class="keyword">@derive</span>(std.<span class="type">Json</span>, rpc.<span class="type">Type</span>)
+<span class="keyword">struct</span> <span class="type">Count</span> { count: <span class="type">u64</span> }
+
+<span class="keyword">@derive</span>(std.<span class="type">Json</span>, rpc.<span class="type">Type</span>)
+<span class="keyword">struct</span> <span class="type">Tick</span> { n: <span class="type">u64</span> }
+
+<span class="keyword">const</span> TICKS: rpc.<span class="type">StreamProc</span>&lt;<span class="type">Count</span>, <span class="type">Tick</span>&gt; = rpc.<span class="function">stream</span>(<span class="string">"ticks"</span>, <span class="string">"Counts up."</span>)
+
+r.<span class="function">stream</span>(TICKS) { <span class="keyword">move</span> input, out =&gt;
+    <span class="keyword">for</span> i <span class="keyword">in</span> <span class="number">0</span>..input.count { out.<span class="function">send</span>(<span class="type">Tick</span> { n: i }) }
+}?
+</code></pre></div>
+<p>Items go out in order, one Server-Sent Event each: <code>event: item</code> with the item&#39;s JSON as its <code>data</code>. A handler failure is an ordinary JSON error response with the matching status. <code>StreamProc</code> and <code>Proc</code> are separate types, so a stream can&#39;t accidentally be registered with <code>r.on</code> or called with <code>api.call</code>.</p>
+<p>In v0.2.0 this is <strong>buffered SSE</strong>: the handler runs to completion before the response starts, so it fits finite result sets, not live token feeds or long-lived producers. Once the response starts, items are sent as a chunked Server-Sent Events stream and the client can stop reading early.</p>
+<p>On the client, <code>collect</code> waits for the whole stream and returns its items; <code>stream</code> gives each item to your callback as it arrives, and returning <code>false</code> stops reading and closes the stream:</p>
+<div class="code"><pre tabindex="0"><code><span class="keyword">let</span> api = rpc.<span class="type">Client</span>.<span class="function">new</span>(<span class="string">"http://127.0.0.1:7373"</span>)
+
+<span class="keyword">let</span> ticks = api.<span class="function">collect</span>(TICKS, <span class="type">Count</span> { count: <span class="number">3</span> })?
+api.<span class="function">stream</span>(TICKS, <span class="type">Count</span> { count: <span class="number">100</span> }) { <span class="keyword">move</span> tick =&gt;
+    <span class="keyword">if</span> tick.n &gt;= <span class="number">3</span> { <span class="keyword">return</span> false }
+    std.sys.<span class="type">Stdio</span>.<span class="function">write_out</span>(<span class="string">"tick ${tick.n}\n"</span>) ?? ()
+    true
+}?
+</code></pre></div>
+<p>A stream answers a JSON-RPC call at <code>POST /rpc</code>, and the native convenience endpoints <code>POST /rpc/{name}</code> and <code>GET /rpc/{name}?input={json}</code>. A batch refuses streams; call them on their own. With <code>curl</code>, the response is plain Server-Sent Events:</p>
+<div class="code"><pre tabindex="0"><code>$ curl -N --json <span class="string">'{"jsonrpc":"2.0","method":"ticks","params":{"count":3},"id":1}'</span> http://<span class="number">127.0.0.1</span>:<span class="number">7373</span>/rpc
+event: item
+data: {<span class="string">"n"</span>:<span class="number">0</span>}
+
+event: item
+data: {<span class="string">"n"</span>:<span class="number">1</span>}
+
+event: item
+data: {<span class="string">"n"</span>:<span class="number">2</span>}
+</code></pre></div>
+<ul>
+<li><strong>Incremental client delivery:</strong> use <code>http.Client.Live</code> or <code>http.Client.Reactor</code> through <code>http.Call.FromClient</code> so the client reads events from the response body as they arrive. <code>http.ClientFetch</code> buffers the response before <code>stream</code> sees it, and <code>rpc.Call.Loopback</code> buffers it in tests.</li>
+<li><strong>HTTP details:</strong> the response is <code>text/event-stream; charset=utf-8</code> with chunked framing and no <code>Content-Length</code>. CORS and <code>r.calls(&quot;admin.&quot;)</code> guards apply to streams like any other procedure.</li>
+<li><strong>Errors after items:</strong> call <code>out.fail(err)</code> after <code>out.send(..)</code> to end the stream with <code>event: error</code> whose JSON <code>data</code> is a JSON-RPC error Response; the client raises the same <code>rpc.Error</code>. A normal handler <code>fail</code> still produces an ordinary JSON-RPC error response before streaming starts.</li>
+<li><strong>Contract:</strong> OpenAPI lists each stream under <code>text/event-stream</code> with the item schema.</li>
+<li><strong>Not yet:</strong> live producers, subscriptions, and client-to-server streams; v0.2.0 is buffered SSE only.</li>
+</ul>
+<h2 id="in-the-bloodstream">🩸 In the bloodstream</h2>
+<p><code>POST /rpc</code> speaks <strong>JSON-RPC 2.0</strong>:</p>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Request</th>
+<th>Answer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>POST /rpc</code>, <code>{&quot;jsonrpc&quot;:&quot;2.0&quot;,&quot;method&quot;:&quot;todos.get&quot;,&quot;params&quot;:{&quot;id&quot;:1},&quot;id&quot;:1}</code></td>
+<td><code>{&quot;jsonrpc&quot;:&quot;2.0&quot;,&quot;result&quot;:..,&quot;id&quot;:1}</code> or <code>{&quot;jsonrpc&quot;:&quot;2.0&quot;,&quot;error&quot;:{&quot;code&quot;:..,&quot;message&quot;:&quot;..&quot;,&quot;data&quot;:..},&quot;id&quot;:1}</code></td>
+</tr>
+<tr>
+<td>the same without <code>id</code></td>
+<td>a notification: the procedure runs and the answer is <code>204 No Content</code></td>
+</tr>
+<tr>
+<td><code>POST /rpc</code>, an Array of Request objects</td>
+<td>a JSON-RPC batch: an Array of Response objects, one per non-notification; all notifications are <code>204 No Content</code></td>
+</tr>
+<tr>
+<td>the same, for a <code>stream</code> procedure</td>
+<td><code>text/event-stream</code>: one <code>event: item</code> per output, then the stream ends (a documented extension)</td>
+</tr>
+<tr>
+<td><code>POST /rpc/{name}</code>, JSON input as the body</td>
+<td>native convenience: the output, or <code>{&quot;error&quot;: {&quot;code&quot;: &quot;not_found&quot;, &quot;message&quot;: &quot;..&quot;}}</code> with a matching status</td>
+</tr>
+<tr>
+<td><code>GET /rpc/{name}?input={json}</code></td>
+<td>native convenience: the same, for queries and streams</td>
+</tr>
+<tr>
+<td><code>GET /openapi.json</code></td>
+<td>the API as OpenAPI 3.1, including the canonical JSON-RPC <code>/rpc</code> envelopes and native path endpoints</td>
+</tr>
+</tbody>
+</table></div>
+<p>Method names are the procedure names (<code>todos.get</code>, <code>admin.clear</code>, …). Names starting with <code>rpc.</code> are reserved by JSON-RPC 2.0 for extensions, so registering one stops the server from starting. A missing method is <code>-32601 Method not found</code>, malformed JSON is <code>-32700 Parse error</code>, an invalid Request object is <code>-32600 Invalid Request</code>, a typed input failure is <code>-32602 Invalid params</code>, and <code>rpc.Error</code> categories use standard codes where they fit and server-error codes <code>-32000..-32099</code> otherwise. The original <code>rpc.Error</code> (<code>code</code>, <code>message</code>, optional custom <code>rpc_code</code>, and custom <code>data</code>) travels in <code>error.data</code>, so the Blood client still raises the handler&#39;s own <code>rpc.not_found(&quot;..&quot;)</code>, <code>rpc.unauthorized(&quot;..&quot;)</code>, and so on. Batches hold at most 100 calls; a larger batch answers a single <code>-32000</code> server error. Every error, including suppressed notifications, is sent to the configured <code>rpc.Observer</code>.</p>
+<p><code>POST</code> needs <code>Content-Type: application/json</code>, so another site can&#39;t call a mutation with a visitor&#39;s cookies.</p>
+<h2 id="before-you-bleed">🩹 Before you bleed</h2>
+<ul>
+<li>A runtime trap in a handler, such as an index out of bounds or an integer overflow, stops the whole server and cannot be caught by <code>rpc</code>: Blood traps skip defers and have no catch/unwind boundary. Use the forms that fail instead (<code>get_view</code>, <code>checked_add</code>); <code>rpc.Observer</code> sees typed failures, not traps.</li>
+<li><code>rpc.Type</code> supports <code>@std.Json(rename: &quot;..&quot;)</code> and <code>omit_empty</code> on fields. For other <code>@std.Json</code> options, write <code>impl rpc.Type</code> by hand.</li>
+<li>Two procedures with the same name keep the server from starting.</li>
+<li>A stream handler runs to completion before the response starts; its items are then sent as a chunked Server-Sent Events stream. Streams are server-to-client only, and there are no subscriptions or live producers yet.</li>
+</ul>
+
+  </article>
+</div>
+
+    </main>
+    <footer>
+      <div class="wrap">
+        <p>🩸 Site and framework written in <a href="https://blood-lang.org">Blood</a>. Sweat and tears not included.</p>
+        <p><a href="https://github.com/kulterryan/blood-rpc/blob/main/LICENSE">MIT licensed</a> · <a href="https://github.com/kulterryan/blood-rpc/tree/v0.2.0">v0.2.0</a></p>
+      </div>
+    </footer>
+  </body>
+</html>
