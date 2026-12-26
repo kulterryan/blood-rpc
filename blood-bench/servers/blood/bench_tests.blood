@@ -1,28 +1,34 @@
 /// The todo CRUD contract the benchmark relies on, without opening a socket.
 namespace bench.bench_tests
 
-priv bundle Stack = { bench.Store.Memory, bench.App.Bench, rpc.Http, http.Call.Loopback }
+priv bundle Stack = { bench.Store.Memory, bench.App.Bench, rpc.Http }
 
-const JSON: str = "Content-Type: application/json"
+priv fn text(res: http.TestRes) -> str {
+    std.bytes.to_str(res.body.view_of()) ?? ""
+}
+
+priv fn post(target: str, body: str) -> http.TestRes needs { http.Exchange } {
+    http.call_exchange(http.TestReq.post(target).header("Content-Type", "application/json").body_text(body))
+}
 
 test "the todos CRUD contract answers reads, writes and errors" {
     provide { Stack } {
-        let reset = http.call(.Post, "/rpc/todos.reset", JSON, "{}")
-        assert reset.status == 200 && reset.body is .Text(text) && text == "{\"count\":100}"
+        let reset = post("/rpc/todos.reset", "{}")
+        assert reset.status == 200 && text(reset) == "{\"count\":100}"
 
-        let list = http.call(.Get, "/rpc/todos.list?input=%7B%7D")
-        assert list.status == 200 && list.body is .Text(text) && text.contains("\"id\":1,")
+        let list = http.call_exchange(http.TestReq.get("/rpc/todos.list?input=%7B%7D"))
+        assert list.status == 200 && text(list).contains("\"id\":1,")
 
-        let get = http.call(.Get, "/rpc/todos.get?input=%7B%22id%22%3A42%7D")
-        assert get.status == 200 && get.body is .Text(text) && text == "{\"id\":42,\"title\":\"todo 42\",\"done\":true}"
+        let get = http.call_exchange(http.TestReq.get("/rpc/todos.get?input=%7B%22id%22%3A42%7D"))
+        assert get.status == 200 && text(get) == "{\"id\":42,\"title\":\"todo 42\",\"done\":true}"
 
-        let add = http.call(.Post, "/rpc/todos.add", JSON, "{\"title\":\"buy milk\"}")
-        assert add.status == 200 && add.body is .Text(text) && text == "{\"id\":101,\"title\":\"buy milk\",\"done\":false}"
+        let add = post("/rpc/todos.add", "{\"title\":\"buy milk\"}")
+        assert add.status == 200 && text(add) == "{\"id\":101,\"title\":\"buy milk\",\"done\":false}"
 
-        let fin = http.call(.Post, "/rpc/todos.finish", JSON, "{\"id\":41}")
-        assert fin.status == 200 && fin.body is .Text(text) && text == "{\"id\":41,\"title\":\"todo 41\",\"done\":true}"
+        let fin = post("/rpc/todos.finish", "{\"id\":41}")
+        assert fin.status == 200 && text(fin) == "{\"id\":41,\"title\":\"todo 41\",\"done\":true}"
 
-        assert http.call(.Get, "/rpc/todos.get?input=%7B%22id%22%3A999999%7D").status == 404
-        assert http.call(.Post, "/rpc/todos.add", JSON, "{\"title\":\"\"}").status == 422
+        assert http.call_exchange(http.TestReq.get("/rpc/todos.get?input=%7B%22id%22%3A999999%7D")).status == 404
+        assert post("/rpc/todos.add", "{\"title\":\"\"}").status == 422
     }
 }

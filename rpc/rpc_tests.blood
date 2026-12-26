@@ -8,8 +8,16 @@ priv struct Hello { name: Name }
 @derive(std.Json, rpc.Type, Eq, Show)
 priv struct Greeting { text: str, visits: u64 }
 
+@derive(Copy, std.Json, rpc.Type, Eq, Show)
+priv struct Count { pub n: u64 }
+
+@derive(Copy, std.Json, rpc.Type, Eq, Show)
+priv struct Tick { pub n: u64 }
+
 const GREET: rpc.Proc<Hello, Greeting> = rpc.query("greet", "Says hello.")
 const RESET: rpc.Proc<rpc.Empty, rpc.Empty> = rpc.mutation("admin.reset")
+const TICKS: rpc.StreamProc<Count, Tick> = rpc.stream("ticks", "Counts up.")
+const FAIL_STREAM: rpc.StreamProc<rpc.Empty, Tick> = rpc.stream("fail_stream")
 
 priv service Visits {
     fn next(name: str) -> u64 fails { NotFound }
@@ -28,12 +36,27 @@ priv layer Visits.App: rpc.App needs { Visits } {
             Greeting { text: "hi $name", visits }
         }?
         r.on(RESET) { _ => rpc.Empty {} }?
+        r.stream(TICKS) { move input, out =>
+            for i in 0..input.n { out.send(Tick { n: i }) }
+        }?
+        r.stream(FAIL_STREAM) { move _input, _out => fail rpc.conflict("stopped early") }?
     }
 }
 
-priv bundle Test = { Visits.Fixed, Visits.App, rpc.Http, http.Call.Loopback }
+priv bundle Test = { Visits.Fixed, Visits.App, rpc.Http, rpc.Call.Loopback }
 
 const JSON: str = "Content-Type: application/json"
+
+priv fn body_text(res: http.TestRes) -> str {
+    std.bytes.to_str(res.body.view_of()) ?? ""
+}
+
+priv fn header(res: http.TestRes, name: str) -> Option<str> {
+    for (k, v) in res.headers {
+        if std.text.eq_ignore_ascii_case(k, name) { return .Some(v.clone()) }
+    }
+    .None
+}
 
 test "a client calls a procedure and gets its typed output" {
     provide { Test } {
@@ -60,44 +83,49 @@ test "a guard covers its group and nothing else" {
 
 test "input that breaks a type's rule is refused before the handler" {
     provide { Test } {
-        let a = http.call(.Post, "/rpc/greet", JSON, "{\"name\":\"\"}")
+        let req = http.TestReq.post("/rpc/greet").header("Content-Type", "application/json").body_text("{\"name\":\"\"}")
+        let a = http.call_exchange(req)
         assert a.status == 422
-        assert std.text.show(a.body).contains("`name`")
+        assert body_text(a).contains("`name`")
     }
 }
 
 test "queries answer GET and mutations don't" {
     provide { Test } {
-        let a = http.call(.Get, "/rpc/greet?input=%7B%22name%22%3A%22ada%22%7D")
+        let a = http.call_exchange(http.TestReq.get("/rpc/greet?input=%7B%22name%22%3A%22ada%22%7D"))
         assert a.status == 200
-        assert http.call(.Get, "/rpc/admin.reset", "Authorization: Bearer secret").status == 400
+        assert http.call_exchange(http.TestReq.get("/rpc/admin.reset").bearer("secret")).status == 400
     }
 }
 
 test "only JSON bodies and known names are accepted" {
     provide { Test } {
-        assert http.call(.Post, "/rpc/greet", "", "{\"name\":\"ada\"}").status == 400
-        assert http.call(.Post, "/rpc/nope", JSON, "{}").status == 404
-        assert http.call(.Post, "/rpc/greet", JSON, "{").status == 422
-        assert http.call(.Get, "/elsewhere").status == 404
+        assert http.call_exchange(http.TestReq.post("/rpc/greet").body_text("{\"name\":\"ada\"}")).status == 400
+        assert http.call_exchange(http.TestReq.post("/rpc/nope").header("Content-Type", "application/json").body_text("{}")).status == 404
+        assert http.call_exchange(http.TestReq.post("/rpc/greet").header("Content-Type", "application/json").body_text("{")).status == 422
+        assert http.call_exchange(http.TestReq.get("/elsewhere")).status == 404
     }
 }
 
 test "a batch answers every call, failures included" {
     provide { Test } {
-        let a = http.call(.Post, "/rpc", JSON, "[{\"name\":\"greet\",\"input\":{\"name\":\"ada\"}},{\"name\":\"nope\"}]")
+        let req = http.TestReq.post("/rpc").header("Content-Type", "application/json")
+            .body_text("[{\"name\":\"greet\",\"input\":{\"name\":\"ada\"}},{\"name\":\"nope\"}]")
+        let a = http.call_exchange(req)
         assert a.status == 200
-        assert a.body is .Text(t) && t == "[{\"data\":{\"text\":\"hi ada\",\"visits\":7}},{\"error\":{\"code\":\"not_found\",\"message\":\"no procedure named `nope`\"}}]"
+        assert body_text(a) == "[{\"data\":{\"text\":\"hi ada\",\"visits\":7}},{\"error\":{\"code\":\"not_found\",\"message\":\"no procedure named `nope`\"}}]"
     }
 }
 
 test "the contract lists every procedure without running a handler or a guard" {
     provide { Test } {
         let c = rpc.contract()?
-        assert c.len() == 2
+        assert c.len() == 4
         assert c[0].name == "greet" && c[0].kind == .Query && c[0].doc == "Says hello."
         assert c[0].output == Greeting.schema()
         assert c[1].kind == .Mutation
+        assert c[2].name == "ticks" && c[2].kind == .Stream
+        assert c[2].output == Tick.schema()
     }
 }
 
@@ -110,23 +138,75 @@ priv layer Twice.App: rpc.App {
 
 test "two procedures with one name stop the server from starting" {
     provide { Twice.App, rpc.Http } {
-        assert (try http.compile_app()) is .Err(_)
+        assert (try http.compile_exchange()) is .Err(_)
     }
 }
 
 test "cross-origin calls are allowed for listed origins only" {
     provide { Visits.Fixed, Visits.App, rpc.Http.Cors(["https://ok.example"]) } {
         let url = "/rpc/greet?input=%7B%22name%22%3A%22ada%22%7D"
-        let ok = http.call(.Get, url, "Origin: https://ok.example")
-        assert ok.header("Access-Control-Allow-Origin") == .Some("https://ok.example")
-        assert http.call(.Get, url, "Origin: https://no.example").header("Access-Control-Allow-Origin") == .None
-        assert http.call(.Options, "/rpc/greet", "Origin: https://ok.example").status == 204
+        let ok = http.call_exchange(http.TestReq.get(url).header("Origin", "https://ok.example"))
+        assert header(ok, "Access-Control-Allow-Origin") == .Some("https://ok.example")
+        let no = http.call_exchange(http.TestReq.get(url).header("Origin", "https://no.example"))
+        assert header(no, "Access-Control-Allow-Origin") == .None
+        let preflight = http.call_exchange(http.TestReq.options("/rpc/greet").header("Origin", "https://ok.example"))
+        assert preflight.status == 204
+        let stream = http.call_exchange(
+            http.TestReq.post("/rpc/ticks").header("Origin", "https://ok.example")
+                .header("Content-Type", "application/json").body_text("{\"n\":1}"),
+        )
+        assert stream.status == 200
+        assert header(stream, "Access-Control-Allow-Origin") == .Some("https://ok.example")
     }
 }
 
 test "the app describes itself at /openapi.json" {
     provide { Test } {
-        let a = http.call(.Get, "/openapi.json")
-        assert a.status == 200 && a.body is .Text(t) && t.contains("/rpc/greet")
+        let a = http.call_exchange(http.TestReq.get("/openapi.json"))
+        let text = body_text(a)
+        assert a.status == 200 && text.contains("/rpc/greet")
+        assert text.contains("text/event-stream") && text.contains("/rpc/ticks")
+    }
+}
+
+test "a stream sends every item in order" {
+    provide { Test } {
+        let api = rpc.Client.new("http://local")
+        assert api.collect(TICKS, Count { n: 3 })? == [Tick { n: 0 }, Tick { n: 1 }, Tick { n: 2 }]
+    }
+}
+
+test "a stream can stop after the items the client wants" {
+    provide { Test } {
+        let api = rpc.Client.new("http://local")
+        let seen: Vec<u64> = []
+        api.stream(TICKS, Count { n: 10 }) { move tick =>
+            if tick.n >= 2 { return false }
+            seen.push(tick.n)
+            true
+        }?
+        assert seen == [0u64, 1u64]
+    }
+}
+
+test "a stream handler's failure reaches the client as it was raised" {
+    provide { Test } {
+        let api = rpc.Client.new("http://local")
+        let r = try api.collect(FAIL_STREAM, rpc.Empty {})
+        assert r.err() == .Some(rpc.conflict("stopped early"))
+    }
+}
+
+test "a stream is Server-Sent Events on the wire and a batch refuses it" {
+    provide { Test } {
+        let req = http.TestReq.post("/rpc/ticks").header("Content-Type", "application/json").body_text("{\"n\":2}")
+        let a = http.call_exchange(req)
+        assert a.status == 200
+        assert header(a, "Content-Type") == .Some("text/event-stream; charset=utf-8")
+        assert body_text(a) == "event: item\ndata: {\"n\":0}\n\nevent: item\ndata: {\"n\":1}\n\n"
+        let batch = http.TestReq.post("/rpc").header("Content-Type", "application/json")
+            .body_text("[{\"name\":\"ticks\",\"input\":{\"n\":1}}]")
+        let b = http.call_exchange(batch)
+        assert b.status == 200 && body_text(b).contains("is a stream")
     }
 }

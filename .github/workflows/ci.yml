@@ -54,5 +54,7 @@ jobs:
           blood build todo.main -o "$RUNNER_TEMP/todo"
           "$RUNNER_TEMP/todo" &
           curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:7373/openapi.json -o /dev/null
-          blood run todo.client.main | grep "done buy milk"
+          blood run todo.client.main | tee "$RUNNER_TEMP/client.out"
+          grep "done buy milk" "$RUNNER_TEMP/client.out"
+          grep "watching 1 buy milk" "$RUNNER_TEMP/client.out"
           kill %1

@@ -3,9 +3,13 @@
 /// | Request | Answer |
 /// |---|---|
 /// | `POST /rpc/{name}` | calls a procedure; the JSON body is its input |
-/// | `GET /rpc/{name}?input={json}` | calls a query |
+/// | `GET /rpc/{name}?input={json}` | calls a query or stream |
 /// | `POST /rpc` | calls several: `[{"name": "..", "input": ..}]` |
 /// | `GET /openapi.json` | describes the API ([[openapi]]) |
+///
+/// A stream answers with Server-Sent Events (`text/event-stream`): each item is an
+/// `event: item` whose `data` is the item's JSON. A handler failure is an ordinary JSON error
+/// response.
 namespace rpc
 
 /// The most calls one batch may hold.
@@ -23,40 +27,165 @@ priv struct BatchCall {
     priv input: Option<std.json.Value> = .None,
 }
 
-/// The [[App]] as an `http.App`, with no cross-origin access.
-pub layer rpc.Http: http.App needs { App } {
+/// One open response stream: its remaining frames (stored reversed so `pop` is the next frame)
+/// and the request that opened it, for cleanup when a client disconnects early.
+priv struct OpenStream {
+    priv frames: Vec<str>,
+    priv request_id: u64,
+    priv conn_id: u64,
+}
+
+priv fn open_stream(move frames: Vec<str>, request_id: u64, conn_id: u64) -> OpenStream {
+    frames.reverse()
+    OpenStream { frames, request_id, conn_id }
+}
+
+priv fn OpenStream.take(mut stream: OpenStream) -> Option<(str, bool)> {
+    if stream.frames.len() == 0 { return .None }
+    let last: bool = stream.frames.len() == 1u64
+    let frame: str = stream.frames.pop() ?? return .None
+    .Some((frame, last))
+}
+
+/// The open streams of one exchange, keyed by a per-exchange id so concurrent loopback calls
+/// cannot share a slot even when their request ids match.
+priv fn open_streams() -> std.sync.Mutex<Map<u64, OpenStream>> {
+    std.sync.Mutex.new<Map<u64, OpenStream>>(Map.new<u64, OpenStream>())
+}
+
+/// The [[App]] as an `http.Exchange`, with no cross-origin access.
+pub layer rpc.Http: http.Exchange needs { App } {
+    let streams: std.sync.Mutex<Map<u64, OpenStream>> = open_streams()
+    let next_stream: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(1u64)
+
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_routes(mut b)? }
-    fn handle(mut req: http.Request) -> http.Response { respond(req) }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let key: u64 = next_stream.fetch_add(1u64, std.sync.Ordering.AcqRel)
+        handle_rpc(meta, req, streams, key, .None)
+    }
+
+    fn pull(_meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        pull_stream(streams, flight, mut out)
+    }
+
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        close_stream(streams, meta)
+    }
 }
 
 /// [[rpc.Http]] for browsers on other origins: `rpc.Http.Cors(["https://app.example.com"])`, or
 /// `["*"]` for a public API.
-pub layer rpc.Http.Cors(move origins: Vec<str>): http.App needs { App } {
+pub layer rpc.Http.Cors(move origins: Vec<str>): http.Exchange needs { App } {
     let cors: http.CorsConfig = cors_config(move origins)
+    let streams: std.sync.Mutex<Map<u64, OpenStream>> = open_streams()
+    let next_stream: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(1u64)
+
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_routes(mut b)? }
-    fn handle(mut req: http.Request) -> http.Response {
-        if req.cors_preflight(cors) is .Some(answer) { return answer }
-        let answer = respond(req)
-        req.apply_cors(mut answer, cors)
-        answer
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if req.cors_preflight(cors) is .Some(answer) { return http.Outcome.Reply(answer) }
+        let plan: CorsPlan = cors_plan(req, cors)
+        let key: u64 = next_stream.fetch_add(1u64, std.sync.Ordering.AcqRel)
+        handle_rpc(meta, req, streams, key, .Some(plan))
+    }
+
+    fn pull(_meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        pull_stream(streams, flight, mut out)
+    }
+
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        close_stream(streams, meta)
     }
 }
 
 /// Serves the app on `127.0.0.1:port` until Ctrl-C or a termination signal. Calls still running
 /// then get a few seconds to finish. Once the port is open it prints the address to stderr.
-pub fn serve(port: u16) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError, http.RouteConflict } {
+/// Pass `0` to let the system choose a port; the printed address carries it.
+pub fn serve(port: u16) needs { http.Exchange, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError, http.RouteConflict } {
     serve_on(http.LOOPBACK, port)?
 }
 
 /// [[serve]] on another address. `http.ANY_ADDR` accepts connections from other machines, which a
 /// container needs.
-pub fn serve_on(addr: u32, port: u16) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError, http.RouteConflict } {
-    let listener = http.listen_on(addr, port)?
-    defer { std.sys.Net.close(move listener) ?? () }
-    std.sys.Stdio.eprintln("listening on http://${if addr == http.LOOPBACK { "127.0.0.1" } else { "0.0.0.0" }}:$port")
+pub fn serve_on(addr: u32, port: u16) needs { http.Exchange, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError, http.RouteConflict } {
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer signals.close() ?? ()
-    http.serve_on_signals(listener, signals, http.ServeOptions {}, { _ => .Continue })?
+    provide { http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } {
+        let (server, handle) = http.BoundServer.bind(http.ServerConfig { addr, port })?
+        defer handle.release()
+        let bound: u16 = server.port()
+        std.sys.Stdio.eprintln("listening on http://${if addr == http.LOOPBACK { "127.0.0.1" } else { "0.0.0.0" }}:$bound")
+        http.BoundServer.run_on_signals(move server, signals)?
+    }
+}
+
+/// Applies CORS headers to an ordinary JSON response.
+priv fn apply_plan(move res: http.Response, plan: Option<CorsPlan>) -> http.Response {
+    let out: http.Response = res
+    match plan {
+        .Some(p) => {
+            match p.allow_origin {
+                .Some(origin) => { out = out.with_added_header("Access-Control-Allow-Origin", origin) },
+                .None => {},
+            }
+            if p.allow_credentials {
+                out = out.with_added_header("Access-Control-Allow-Credentials", "true")
+            }
+            if p.vary_origin {
+                out = out.with_added_header("Vary", "Origin")
+            }
+        },
+        .None => {},
+    }
+    out
+}
+
+/// Applies CORS headers to a streaming response's head.
+priv fn apply_plan_head(move head: http.ResponseHead, plan: Option<CorsPlan>) -> http.ResponseHead {
+    let out: http.ResponseHead = head
+    match plan {
+        .Some(p) => {
+            match p.allow_origin {
+                .Some(origin) => { out = add_head_header(move out, "Access-Control-Allow-Origin", origin) },
+                .None => {},
+            }
+            if p.allow_credentials {
+                out = add_head_header(move out, "Access-Control-Allow-Credentials", "true")
+            }
+            if p.vary_origin {
+                out = add_head_header(move out, "Vary", "Origin")
+            }
+        },
+        .None => {},
+    }
+    out
+}
+
+priv fn add_head_header(move head: http.ResponseHead, name: str, value: str) -> http.ResponseHead {
+    try { head.with_added_header(name, value)? } catch {
+        http.InvalidHeader.EmptyName => http.ResponseHead.sse(),
+        http.InvalidHeader.BadNameByte { .. } => http.ResponseHead.sse(),
+        http.InvalidHeader.BadValueByte { .. } => http.ResponseHead.sse(),
+        http.InvalidHeader.EmptyBearerToken => http.ResponseHead.sse(),
+    }
+}
+
+/// Creates a plan from the same rules as `http.apply_cors`, without holding the request.
+priv fn cors_plan(req: http.Request, cors: http.CorsConfig) -> CorsPlan {
+    let shell: http.Response = http.Response.empty(200u16)
+    req.apply_cors(mut shell, cors)
+    CorsPlan {
+        allow_origin: shell.header("Access-Control-Allow-Origin"),
+        allow_credentials: shell.header("Access-Control-Allow-Credentials") is .Some(_),
+        vary_origin: shell.header("Vary") is .Some(_),
+    }
+}
+
+priv struct CorsPlan {
+    priv allow_origin: Option<str>,
+    priv allow_credentials: bool,
+    priv vary_origin: bool,
 }
 
 priv fn cors_config(move origins: Vec<str>) -> http.CorsConfig {
@@ -77,31 +206,102 @@ priv fn add_routes(mut b: http.RouterBuilder) needs { App } fails { http.RouteCo
     b.add(.Get, "/openapi.json", ROUTE_OPENAPI)?
 }
 
-priv fn respond(req: http.Request) -> http.Response needs { App } {
-    if http.unmatched_response(req) is .Some(answer) { return answer.into_json_error() }
+priv fn handle_rpc(
+    meta: http.RequestMeta,
+    req: http.Request,
+    streams: view std.sync.Mutex<Map<u64, OpenStream>>,
+    key: u64,
+    plan: Option<CorsPlan>,
+) -> http.Outcome needs { App } {
+    if http.unmatched_response(req) is .Some(answer) {
+        return http.Outcome.Reply(apply_plan(answer.into_json_error(), plan))
+    }
     try {
-        let json = match req.route_id {
-            ROUTE_BATCH => answer_batch(req)?,
-            ROUTE_OPENAPI => openapi(contract()?, "API"),
-            _ => answer_call(req)?,
+        match req.route_id {
+            ROUTE_BATCH => {
+                let json = answer_batch(req)?
+                http.Outcome.Reply(apply_plan(http.Response.text(200, json).with_content_type("application/json"), plan))
+            },
+            ROUTE_OPENAPI => {
+                let json = openapi(contract()?, "API")
+                http.Outcome.Reply(apply_plan(http.Response.text(200, json).with_content_type("application/json"), plan))
+            },
+            _ => answer_single(meta, req, streams, key, plan)?,
         }
-        http.Response.text(200, json).with_content_type("application/json")
     } catch {
-        e => http.Response.json(e.code.status(), Failure { error: e }),
+        e => http.Outcome.Reply(apply_plan(http.Response.json(e.code.status(), Failure { error: e }), plan)),
     }
 }
 
-priv fn answer_call(req: http.Request) -> str needs { App } fails { Error } {
+priv fn answer_single(
+    meta: http.RequestMeta,
+    req: http.Request,
+    streams: view std.sync.Mutex<Map<u64, OpenStream>>,
+    key: u64,
+    plan: Option<CorsPlan>,
+) -> http.Outcome needs { App } fails { Error } {
     let name = req.param(0) ?? fail bad_request("the procedure's name isn't valid text")
-    if req.method() is .Get {
+    let answer: Answer = if req.method() is .Get {
         let query = std.bytes.to_str(req.query()) ?? fail bad_request("the query isn't UTF-8")
         let input = try { std.url.query_param(query, "input")? } catch {
             NotFound {} => ""
             std.Malformed { .. } => fail bad_request("`input` isn't valid URL-encoded text")
         }
-        return dispatch(req, name, input, true)?
+        serve_call(req, name, input, true)?
+    } else {
+        serve_call(req, name, json_body(req)?, false)?
     }
-    dispatch(req, name, json_body(req)?)?
+    match answer {
+        Answer.Reply(json) => http.Outcome.Reply(apply_plan(http.Response.text(200, json).with_content_type("application/json"), plan)),
+        Answer.Stream(frames) => {
+            let slot: OpenStream = open_stream(frames, meta.request_id, meta.conn_id.raw())
+            std.sync.Mutex.with<Map<u64, OpenStream>, ()>(streams, |mut map: Map<u64, OpenStream>| {
+                let _ = map.put(key, move slot)
+            })
+            let head: http.ResponseHead = apply_plan_head(http.ResponseHead.sse(), plan)
+            http.Outcome.Pull { head, flight: http.FlightId.new(key) }
+        },
+    }
+}
+
+/// Pops one event frame for `flight`, or finishes the stream when no frames remain.
+priv fn pull_stream(
+    streams: view std.sync.Mutex<Map<u64, OpenStream>>,
+    flight: http.FlightId,
+    mut out: std.bytes.Bytes,
+) -> http.PullStep {
+    let key: u64 = flight.raw()
+    let next: Option<(str, bool)> = std.sync.Mutex.with<Map<u64, OpenStream>, Option<(str, bool)>>(
+        streams,
+        |mut map: Map<u64, OpenStream>| -> Option<(str, bool)> {
+            let .Some(slot) = map.remove(key) else { return .None }
+            let picked: Option<(str, bool)> = slot.take()
+            if picked is .Some((_, last)) && !last { let _ = map.put(key, move slot) }
+            picked
+        },
+    )
+    match next {
+        .Some((frame, last)) => {
+            out.push_str(frame)
+            if last { http.PullStep.Done } else { http.PullStep.More }
+        },
+        .None => http.PullStep.Done,
+    }
+}
+
+priv fn close_stream(streams: view std.sync.Mutex<Map<u64, OpenStream>>, meta: http.RequestMeta) {
+    let request_id: u64 = meta.request_id
+    let conn_id: u64 = meta.conn_id.raw()
+    std.sync.Mutex.with<Map<u64, OpenStream>, ()>(streams, |mut map: Map<u64, OpenStream>| {
+        let keys: Vec<u64> = []
+        for key in map.keys_view() { keys.push(key.clone()) }
+        for key in keys {
+            let .Some(slot) = map.get_view(key) else { continue }
+            if slot.request_id == request_id && slot.conn_id == conn_id {
+                let _ = map.remove(key)
+            }
+        }
+    })
 }
 
 priv fn answer_batch(req: http.Request) -> str needs { App } fails { Error } {

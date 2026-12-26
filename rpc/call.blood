@@ -1,0 +1,110 @@
+/// Calling procedures in memory, without sockets.
+namespace rpc
+
+/// The in-memory transport for tests: `http.Call` answered by the enclosing `rpc.Http` exchange,
+/// through the real HTTP/1.1 framing and routing pipeline. Provide it in place of
+/// `http.Call.Loopback` when the app uses [[rpc.Http]].
+///
+/// The response arrives buffered, so a stream is read after the app has answered it; the client
+/// still parses the same Server-Sent Events as over a socket.
+pub layer rpc.Call.Loopback: http.Call needs { http.Exchange } {
+    let cap: http.BodyMintCap = http.next_client_issuer()
+    let slots: std.sync.Mutex<Map<u32, LoopBody>> =
+        std.sync.Mutex.new<Map<u32, LoopBody>>(Map.new<u32, LoopBody>())
+    let next_slot: std.sync.Atomic<u32> = std.sync.Atomic.new<u32>(1u32)
+
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let target: str = loop_target(req.url)
+        let tr: http.TestReq = http.TestReq.new(req.method, target)
+        if req.headers.get("Content-Type") is .None {
+            if http.ClientBody.default_content_type(req.body) is .Some(kind) {
+                tr = tr.header("Content-Type", kind)
+            }
+        }
+        for h in req.headers.entries() {
+            let value: str = try { std.bytes.to_str(h.value.view_of())? } catch {
+                _ => fail loop_error("request header isn't UTF-8"),
+            }
+            tr = tr.header(h.name, value)
+        }
+        let body: Vec<u8> = match req.body.clone() {
+            .Empty => Vec.new<u8>(),
+            .Bytes { data } => data,
+            .Text { data } => std.bytes.of_str(data),
+            .Json { data } => std.bytes.of_str(data),
+        }
+        if !body.is_empty() { tr = tr.body_bytes(body.view_of()) }
+
+        let res: http.TestRes = http.call_exchange(tr)
+        if res.error is .Some(err) { fail loop_error("loopback call failed: ${std.text.show(err)}") }
+        let headers: http.ClientHeaders = http.ClientHeaders.new()
+        for (name, value) in res.headers {
+            try { headers.set(name, value)? } catch {
+                _ => fail loop_error("the app answered with an invalid header"),
+            }
+        }
+        let raw_body: Vec<u8> = res.body
+        let slot: u32 = next_slot.fetch_add(1u32, std.sync.Ordering.AcqRel)
+        std.sync.Mutex.with<Map<u32, LoopBody>, ()>(slots, |mut map: Map<u32, LoopBody>| {
+            let _ = map.put(slot, loop_body(move raw_body))
+        })
+        http.OpenedResponse.new(res.status, move headers, http.BodyHandle.mint(cap, slot, 1u32))
+    }
+
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        let .Some((slot, _gen)) = http.BodyHandle.parts(cap, handle) else {
+            fail loop_error("body handle isn't from this loopback")
+        }
+        std.sync.Mutex.with<Map<u32, LoopBody>, http.ClientBodyChunk>(slots, |mut map: Map<u32, LoopBody>| -> http.ClientBodyChunk {
+            if !map.contains(slot) { fail loop_error("body handle was already closed") }
+            let .Some(body) = map.remove(slot) else { fail loop_error("body handle was already closed") }
+            let chunk: http.ClientBodyChunk = body.take(max_bytes)
+            if !chunk.done { let _ = map.put(slot, move body) }
+            chunk
+        })
+    }
+
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } {
+        let .Some((slot, _gen)) = http.BodyHandle.unpack(cap, move handle) else {
+            fail loop_error("body handle isn't from this loopback")
+        }
+        std.sync.Mutex.with<Map<u32, LoopBody>, ()>(slots, |mut map: Map<u32, LoopBody>| {
+            let _ = map.remove(slot)
+        })
+    }
+}
+
+priv struct LoopBody {
+    priv data: Vec<u8>,
+    priv at: u64,
+}
+
+priv fn LoopBody.take(mut body: LoopBody, max_bytes: u64) -> http.ClientBodyChunk {
+    let total: u64 = body.data.len()
+    let left: u64 = total - body.at
+    let n: u64 = if left < max_bytes { left } else { max_bytes }
+    let data: Vec<u8> = Vec.with_capacity(n)
+    data.push_bytes(body.data.view_of()[body.at..body.at + n])
+    body.at += n
+    http.ClientBodyChunk { data, done: body.at >= total }
+}
+
+priv fn loop_body(move data: Vec<u8>) -> LoopBody {
+    LoopBody { data, at: 0u64 }
+}
+
+priv fn loop_error(detail: str) -> http.ClientError {
+    http.ClientError.Request {
+        method: http.Method.Post,
+        url: "",
+        kind: http.RequestError.Transport { detail: detail.clone() },
+    }
+}
+
+/// The request target (`/path?query`) of an absolute `url`.
+priv fn loop_target(url: str) -> str {
+    let scheme: u64 = std.text.find(url, "://") ?? 0u64
+    let after: u64 = if scheme > 0u64 { scheme + 3u64 } else { 0u64 }
+    let slash: u64 = std.text.find_from(url, "/", after) ?? return "/"
+    url[slash..].clone()
+}

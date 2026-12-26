@@ -9,12 +9,13 @@
 /// ```
 namespace rpc
 
-/// Whether a procedure only reads ([[Kind.Query]], also callable with `GET`) or changes
-/// something ([[Kind.Mutation]], `POST` only).
+/// Whether a procedure only reads ([[Kind.Query]], also callable with `GET`), changes
+/// something ([[Kind.Mutation]], `POST` only), or answers with a stream of values ([[Kind.Stream]]).
 @derive(Copy, Eq, Show)
 pub enum Kind {
     Query,
     Mutation,
+    Stream,
 }
 
 /// A procedure that takes an `I` and answers with an `O`. Build one with [[query]] or
@@ -38,4 +39,35 @@ pub fn query<I, O>(name: str, doc: str = "") -> Proc<I, O> {
 /// A procedure that changes something. Dots in `name` group procedures: `"todos.add"`.
 pub fn mutation<I, O>(name: str, doc: str = "") -> Proc<I, O> {
     Proc { name: name.clone(), kind: .Mutation, doc: doc.clone() }
+}
+
+/// A procedure that takes an `I` and answers with any number of `O` values, one Server-Sent
+/// Event at a time. Build one with [[stream]].
+pub struct StreamProc<I, O> {
+    pub name: str,
+    /// One line about what it does, for the contract and the generated clients.
+    pub doc: str = "",
+}
+
+/// A procedure that answers with a stream. Dots in `name` group procedures: `"ticks"`.
+pub fn stream<I, O>(name: str, doc: str = "") -> StreamProc<I, O> {
+    StreamProc { name: name.clone(), doc: doc.clone() }
+}
+
+/// Collects what a stream handler emits. Call [[Emitter.send]] for each item:
+///
+/// ```blood
+/// r.stream(TICKS) { move input, out =>
+///     for i in 0..input.count { out.send(Tick { n: i }) }
+/// }?
+/// ```
+pub struct Emitter<O> {
+    priv frames: Vec<str> = [],
+    /// Keeps `O` in the type even though items are encoded as they are sent.
+    priv _type: u8 = 0u8,
+}
+
+/// Adds `item` to the stream, in order, encoded as its `event: item` frame.
+pub fn Emitter.send<O: std.Json>(mut e: Emitter<O>, move item: O) {
+    e.frames.push(item_frame(std.json.encode(item)))
 }

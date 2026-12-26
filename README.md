@@ -7,7 +7,7 @@
 A small RPC framework for [Blood](https://blood-lang.org), in the spirit of [Elysia](https://elysiajs.com).<br>
 One type. Server and client. Same bloodline.
 
-🩸 no codegen &nbsp;·&nbsp; 🧬 types end to end &nbsp;·&nbsp; 💉 validation built in &nbsp;·&nbsp; 🧪 tests without sockets
+🩸 no codegen &nbsp;·&nbsp; 🧬 types end to end &nbsp;·&nbsp; 💉 validation built in &nbsp;·&nbsp; 🧪 tests without sockets &nbsp;·&nbsp; 🌊 streams over SSE
 
 [![CI](https://github.com/kulterryan/blood-rpc/actions/workflows/ci.yml/badge.svg)](https://github.com/kulterryan/blood-rpc/actions/workflows/ci.yml)
 
@@ -43,6 +43,7 @@ $ curl --json '{"name": "ada"}' http://127.0.0.1:7373/rpc/greet
 - 💉 **Screened before transfusion.** The type system is the validator: `type Title = str where self.len() > 0` is checked before your handler runs.
 - 🫀 **Handlers are plain closures.** They can capture variables, use services and `fail`.
 - 🧪 **Lab tests need no socket.** The same client runs against the app in memory.
+- 🌊 **Streams with types.** A `stream` procedure emits typed items as Server-Sent Events.
 - 🌍 **Universal donor.** OpenAPI for every other language, at `/openapi.json`.
 
 > [!WARNING]
@@ -50,7 +51,7 @@ $ curl --json '{"name": "ada"}' http://127.0.0.1:7373/rpc/greet
 
 ## 💉 Install
 
-You need Blood 0.0.22 or later. Start a project with `blood new hello && cd hello`, then make its `package.blood`:
+You need Blood 0.0.23 or later. Start a project with `blood new hello && cd hello`, then make its `package.blood`:
 
 ```blood
 Package {
@@ -60,7 +61,7 @@ Package {
     deps: [
         Dep {
             name: "rpc"
-            source: .Git { url: "https://github.com/kulterryan/blood-rpc.git", tag: "v0.1.0", path: "rpc" }
+            source: .Git { url: "https://github.com/kulterryan/blood-rpc.git", tag: "v0.1.1", path: "rpc" }
             caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
     ]
@@ -92,7 +93,7 @@ blood run todo.client.main   # in another terminal
 blood run site.preview.main  # this project's website, at http://127.0.0.1:4321
 ```
 
-The repo pins its Blood version in `workspace.blood`, and `blood` downloads that version if you don't have it. No Blood yet? Run `sh install.sh` in the clone.
+The repo pins its Blood version in `workspace.blood`, and `blood` downloads that version if you don't have it. No Blood yet? Run `sh install.sh` in the clone. Want to help? Read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## ⚖️ Benchmarks
 
@@ -116,7 +117,7 @@ const LIST: rpc.Proc<rpc.Empty, Vec<Todo>> = rpc.query("todos.list", "Lists the 
 const ADD: rpc.Proc<NewTodo, Todo> = rpc.mutation("todos.add", "Adds a todo.")
 ```
 
-A `query` only reads, so it also answers `GET`. A `mutation` answers `POST` only. `rpc.Empty` means "nothing". Inputs and outputs derive `std.Json` and `rpc.Type`.
+A `query` only reads, so it also answers `GET`. A `mutation` answers `POST` only. `rpc.Empty` means "nothing". Inputs and outputs derive `std.Json` and `rpc.Type`. A `stream` answers with any number of outputs as Server-Sent Events; see [Streaming](#-streaming).
 
 ## 🫀 Handlers
 
@@ -130,6 +131,7 @@ Don't forget the `?`: it carries a handler's failure to the client. `routes` run
 | To | Write |
 |---|---|
 | fail | `rpc.bad_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `invalid_input`, `too_many_requests`, `internal_error`, `unavailable` |
+| stream items | `r.stream(TICKS) { move input, out => out.send(Tick { n: 0 }) }?` |
 | read a header | `req.header("X-Name")`, `req.bearer()` |
 | split up an app | a function: `fn todos(mut r: rpc.Router) needs { Store } fails { rpc.Error }`, called as `todos(mut r)?` |
 | guard a group | `if r.calls("admin.") { require_admin(req)? }`, above the group |
@@ -143,23 +145,80 @@ let api = rpc.Client.new("http://127.0.0.1:7373").with_bearer(token)
 let todo = api.call(ADD, NewTodo { title: Title("buy milk") })?
 ```
 
-A failed call raises the handler's own `rpc.Error`, with its `code` and `message`. [`client.blood`](examples/todo/client.blood) shows the layers a program provides. In a test, provide `http.Call.Loopback`:
+Streaming procedures use `api.stream` or `api.collect`; see [Streaming](#-streaming).
+
+A failed call raises the handler's own `rpc.Error`, with its `code` and `message`. [`client.blood`](examples/todo/client.blood) shows the layers a program provides. In a test, provide `rpc.Call.Loopback`:
 
 ```blood
 test "a missing todo is a typed not_found" {
-    provide { Store.Memory, App.Live, rpc.Http, http.Call.Loopback } {
+    provide { Store.Memory, App.Live, rpc.Http, rpc.Call.Loopback } {
         let r = try rpc.Client.new("http://local").call(GET, ById { id: 9 })
         assert r.err() == .Some(rpc.not_found("no todo 9"))
     }
 }
 ```
 
+## 🌊 Streaming
+
+A streaming procedure is declared like any other, with `rpc.stream` instead of `rpc.query` or `rpc.mutation`. Its handler receives its input and an `rpc.Emitter` to send each item to:
+
+```blood
+@derive(std.Json, rpc.Type)
+struct Count { count: u64 }
+
+@derive(std.Json, rpc.Type)
+struct Tick { n: u64 }
+
+const TICKS: rpc.StreamProc<Count, Tick> = rpc.stream("ticks", "Counts up.")
+
+r.stream(TICKS) { move input, out =>
+    for i in 0..input.count { out.send(Tick { n: i }) }
+}?
+```
+
+Items go out in order, one Server-Sent Event each: `event: item` with the item's JSON as its `data`. A handler failure is an ordinary JSON error response with the matching status. `StreamProc` and `Proc` are separate types, so a stream can't accidentally be registered with `r.on` or called with `api.call`.
+
+In v0.1.1 this is **buffered SSE**: the handler runs to completion before the response starts, so it fits finite result sets, not live token feeds or long-lived producers. Once the response starts, items are sent as a chunked Server-Sent Events stream and the client can stop reading early.
+
+On the client, `collect` waits for the whole stream and returns its items; `stream` gives each item to your callback as it arrives, and returning `false` stops reading and closes the stream:
+
+```blood
+let api = rpc.Client.new("http://127.0.0.1:7373")
+
+let ticks = api.collect(TICKS, Count { count: 3 })?
+api.stream(TICKS, Count { count: 100 }) { move tick =>
+    if tick.n >= 3 { return false }
+    std.sys.Stdio.write_out("tick ${tick.n}\n") ?? ()
+    true
+}?
+```
+
+A stream answers both `POST /rpc/{name}` and `GET /rpc/{name}?input={json}`. A batch refuses streams; call them on their own. With `curl`, the response is plain Server-Sent Events:
+
+```sh
+$ curl -N --json '{"count": 3}' http://127.0.0.1:7373/rpc/ticks
+event: item
+data: {"n":0}
+
+event: item
+data: {"n":1}
+
+event: item
+data: {"n":2}
+```
+
+- **Incremental client delivery:** use `http.Client.Live` or `http.Client.Reactor` through `http.Call.FromClient` so the client reads events from the response body as they arrive. `http.ClientFetch` buffers the response before `stream` sees it, and `rpc.Call.Loopback` buffers it in tests.
+- **HTTP details:** the response is `text/event-stream; charset=utf-8` with chunked framing and no `Content-Length`. CORS and `r.calls("admin.")` guards apply to streams like any other procedure.
+- **Contract:** OpenAPI lists each stream under `text/event-stream` with the item schema.
+- **Not yet:** live producers, subscriptions, and client-to-server streams; v0.1.1 is buffered SSE only.
+
 ## 🩸 In the bloodstream
 
 | Request | Answer |
 |---|---|
 | `POST /rpc/{name}`, JSON input as the body | the output, or `{"error": {"code": "not_found", "message": ".."}}` with a matching status |
-| `GET /rpc/{name}?input={json}` | the same, for queries |
+| the same, for a `stream` procedure | `text/event-stream`: one `event: item` per output, then the stream ends |
+| `GET /rpc/{name}?input={json}` | the same, for queries and streams |
 | `POST /rpc`, `[{"name": "..", "input": ..}]` | `[{"data": ..}, {"error": ..}]`, up to 100 calls |
 | `GET /openapi.json` | the API as OpenAPI 3.1 |
 
@@ -170,7 +229,7 @@ test "a missing todo is a typed not_found" {
 - A runtime trap in a handler, such as an index out of bounds or an integer overflow, stops the whole server. Use the forms that fail instead: `get_view`, `checked_add`.
 - `rpc.Type` supports `@std.Json(rename: "..")` and `omit_empty` on fields. For other `@std.Json` options, write `impl rpc.Type` by hand.
 - Two procedures with the same name keep the server from starting.
-- There's no streaming and no subscriptions yet.
+- A stream handler runs to completion before the response starts; its items are then sent as a chunked Server-Sent Events stream. Streams are server-to-client only, and there are no subscriptions or live producers yet.
 
 ---
 

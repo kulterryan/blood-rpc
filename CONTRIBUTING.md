@@ -1,0 +1,85 @@
+# Contributing to blood-rpc
+
+Thanks for helping. blood-rpc is a small, early pre-alpha framework, so clear issues, focused pull requests and tests are worth more than big rewrites. For a new feature or a breaking change, open an issue first so the API shape can be agreed before code lands.
+
+## 🩸 Set up
+
+The repository pins its Blood toolchain in [`workspace.blood`](workspace.blood). In a fresh clone:
+
+```sh
+sh install.sh        # installs the pinned Blood version when you don't have it
+blood pkg fetch      # fetches the workspace dependencies once
+blood check
+blood test
+```
+
+If you already have a matching toolchain, `blood pkg fetch` is enough.
+
+## 🗂️ Layout
+
+| Path | What lives there |
+|---|---|
+| [`rpc/`](rpc) | The framework package: procedures, router, HTTP server/client, loopback transport, OpenAPI and schema tests |
+| [`examples/todo/`](examples/todo) | The full example: shared API, server, client and in-memory tests |
+| [`apps/site/`](apps/site) | The Blood-generated landing page and guide |
+| [`blood-bench/`](blood-bench) | The HTTP benchmark harness and framework servers |
+| [`workspace.blood`](workspace.blood) | Workspace members, capability grants and the pinned Blood version |
+| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | CI: check, test, build the site and exercise the todo server over a socket |
+
+## 🛠️ Everyday commands
+
+Run these from the repository root:
+
+```sh
+blood check                    # typecheck the workspace
+blood test                     # run every test
+
+blood run todo.main            # todo server on http://127.0.0.1:7373
+blood run todo.client.main     # todo client, in another terminal
+
+blood run site.main            # build the website into dist/
+blood run site.preview.main    # build and serve it on http://127.0.0.1:4321
+
+cd blood-bench && bun install && bun run bench   # benchmark suite, separate from CI
+```
+
+Dependency updates are deliberate changes: use `blood pkg update` only when you mean to update `package.lock` (for example, after changing the pinned toolchain), and commit the lockfile with the change.
+
+## ✍️ Code guidelines
+
+- **Keep the shared `const` model.** A procedure is declared once and used by both server and client. Don't add code generation or duplicate wire types.
+- **Types are the validator.** Use `std.Json` + `rpc.Type` derives and refined types where possible; handlers should use recoverable failures (`get_view`, `checked_add`) instead of operations that trap.
+- **Keep the public surface small.** New helpers stay `priv` unless users need them; document exported items with `///` comments. Match the surrounding Blood naming and style.
+- **Errors cross the wire.** `rpc.Error.message` is sent to clients, so never put secrets in it. Use the existing `rpc.bad_request`, `not_found`, `internal_error`, etc. helpers.
+- **Tests come with behavior.** Most tests belong under `rpc/rpc_tests.blood` or `examples/todo/todo_tests.blood`. Use `rpc.Call.Loopback` to exercise the HTTP exchange without sockets; add a live socket check when transport framing matters.
+
+### Streaming changes
+
+Streaming is Server-Sent Events (`text/event-stream`) with one `event: item` per output item and JSON in `data`. Keep these pieces aligned when changing it:
+
+- Server: `rpc.stream` / `rpc.StreamProc` / `rpc.Emitter`, `Router.stream`, and the `rpc.Http` / `rpc.Http.Cors` exchange layers.
+- Client: `Client.stream`, `Client.collect` and the shared private `EventStream` reader.
+- Wire contract: OpenAPI lists stream procedures under `text/event-stream`; batches reject streams; handler failures are ordinary JSON error responses.
+- Known v0.1.1 scope: this is buffered SSE. Handlers emit all their items before the response starts, then the items are sent as a chunked SSE stream. There are no live producers, subscriptions or client-to-server streams yet. Update the README caveat if this changes.
+
+### Documentation and the website
+
+[`README.md`](README.md) is the source of the guide and several code samples on the website. If you change a README sample that the landing page or guide uses, update the matching template or `apps/site/pages.blood` placeholder and run `blood test` (site tests fail when a required sample is missing).
+
+For user-facing changes, update the README and check that the site still builds:
+
+```sh
+blood run site.main
+```
+
+Release versions appear in `rpc/package.blood`, the README install snippet and the site templates; keep them in sync when preparing a release.
+
+## 🔀 Pull requests
+
+1. Branch from `main` and keep each pull request focused.
+2. Include tests for new behavior and for any changed edge cases.
+3. Update docs and site copy when the public API or workflow changes.
+4. Run `blood check`, `blood test` and `blood run site.main` before pushing.
+5. Describe what changed, why, and how you verified it. CI must pass before merge.
+
+For bugs, include the Blood version (`blood --version`), a minimal reproduction (a procedure, handler or failing test) and the expected vs actual result. Don't paste tokens or other secrets into issues.
