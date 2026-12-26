@@ -1,6 +1,62 @@
 /// Run in CI too, so a README edit that would break the site fails there first.
 namespace site.site_tests
 
+priv fn fixture() -> str {
+    let lines: Vec<str> = [
+        "{",
+        "  \"meta\": {\"cpu\": \"Apple & <M4>\"},",
+        "  \"settings\": {",
+        "    \"connections\": 64,",
+        "    \"runs\": 3,",
+        "    \"targets\": [\"hono\", \"blood\", \"elysia\"]",
+        "  },",
+        "  \"targets\": {",
+        "    \"blood\": {",
+        "      \"label\": \"blood-rpc\",",
+        "      \"startupMs\": 7.526,",
+        "      \"peakRssMb\": 2.531,",
+        "      \"scenarios\": {",
+        "        \"get\": {\"rps\": 200000, \"latencyMs\": {\"p50\": 0.1234, \"p95\": 1.2346, \"p99\": 9.9999, \"p999\": 0.0006}, \"successRate\": 1},",
+        "        \"add\": {\"rps\": 222731.4, \"latencyMs\": {\"p50\": 0.2466, \"p95\": 0.504, \"p99\": 0.632, \"p999\": 0.76}, \"successRate\": 0.995},",
+        "        \"update\": {\"rps\": 100, \"latencyMs\": {\"p50\": 0.1, \"p95\": 0.2, \"p99\": 0.3, \"p999\": 0.4}, \"successRate\": 1},",
+        "        \"list\": {\"rps\": 3, \"latencyMs\": {\"p50\": 0.1, \"p95\": 0.2, \"p99\": 0.3, \"p999\": 0.4}, \"successRate\": 1}",
+        "      }",
+        "    },",
+        "    \"elysia\": {",
+        "      \"label\": \"Elysia & co\",",
+        "      \"startupMs\": 50,",
+        "      \"peakRssMb\": 101.94,",
+        "      \"scenarios\": {",
+        "        \"get\": {\"rps\": 50000, \"latencyMs\": {\"p50\": 0.5, \"p95\": 0.6, \"p99\": 0.7, \"p999\": 0.8}, \"successRate\": 1},",
+        "        \"add\": {\"rps\": 999.4, \"latencyMs\": {\"p50\": 0.5, \"p95\": 0.6, \"p99\": 0.7, \"p999\": 0.8}, \"successRate\": 1},",
+        "        \"update\": {\"rps\": 200, \"latencyMs\": {\"p50\": 0.5, \"p95\": 0.6, \"p99\": 0.7, \"p999\": 0.8}, \"successRate\": 1},",
+        "        \"list\": {\"rps\": 3, \"latencyMs\": {\"p50\": 0.5, \"p95\": 0.6, \"p99\": 0.7, \"p999\": 0.8}, \"successRate\": 1}",
+        "      }",
+        "    },",
+        "    \"hono\": {",
+        "      \"label\": \"Hono <3\",",
+        "      \"startupMs\": 19.1,",
+        "      \"peakRssMb\": 51.8,",
+        "      \"scenarios\": {",
+        "        \"get\": {\"rps\": 100000, \"latencyMs\": {\"p50\": 0.5, \"p95\": 0.6, \"p99\": 0.7, \"p999\": 0.8}, \"successRate\": 1},",
+        "        \"add\": {\"rps\": 1234.5, \"latencyMs\": {\"p50\": 0.5, \"p95\": 0.6, \"p99\": 0.7, \"p999\": 0.8}, \"successRate\": 1},",
+        "        \"update\": {\"rps\": 400, \"latencyMs\": {\"p50\": 0.5, \"p95\": 0.6, \"p99\": 0.7, \"p999\": 0.8}, \"successRate\": 1},",
+        "        \"list\": {\"rps\": 3, \"latencyMs\": {\"p50\": 0.5, \"p95\": 0.6, \"p99\": 0.7, \"p999\": 0.8}, \"successRate\": 1}",
+        "      }",
+        "    }",
+        "  }",
+        "}",
+    ]
+    std.text.join(lines, "\n")
+}
+
+priv fn hole(results: str, name: str) -> str fails { site.Broken } {
+    for (key, value) in site.values(results)? {
+        if key == name { return value.clone() }
+    }
+    ""
+}
+
 test "holes are filled, and a hole nothing fills is an error" {
     assert site.fill("<b>{{a}}</b>{{b}}{{a}}", [("a", "1"), ("b", "{{a}}")])? == "<b>1</b>{{a}}1"
     assert (try site.fill("{{c}}", [("a", "1")])).is_err()
@@ -13,11 +69,57 @@ test "code is escaped and colored" {
     assert html.contains("&lt;") && !html.contains("<B>")
 }
 
+test "numbers get thousands separators and fixed rounding" {
+    assert site.commas(222731.4) == "222,731"
+    assert site.commas(999.4) == "999"
+    assert site.commas(999.6) == "1,000"
+    assert site.commas(1234.5) == "1,235"
+    assert site.commas(1000000.0) == "1,000,000"
+    assert site.commas(7.0) == "7"
+    assert site.commas(-1234.5) == "-1,235"
+    assert site.fixed(0.2466, 3) == "0.247"
+    assert site.fixed(0.504, 3) == "0.504"
+    assert site.fixed(2.531, 1) == "2.5"
+    assert site.fixed(0.0006, 3) == "0.001"
+}
+
+test "benchmark rows and charts come from the results JSON" {
+    let results = fixture()
+    let post = hole(results, "bench_post")?
+    let expected = "<tr class=\"self\"><th scope=\"row\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-drop\"/></svg>blood-rpc</th><td class=\"rps\">222,731</td><td>0.247 ms</td><td>0.504 ms</td><td>0.632 ms</td><td>0.760 ms</td><td class=\"rss\">2.5 MB</td></tr>\n<tr><th scope=\"row\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-elysia\"/></svg>Elysia &amp; co</th><td class=\"rps\">999</td><td>0.500 ms</td><td>0.600 ms</td><td>0.700 ms</td><td>0.800 ms</td><td class=\"rss\">101.9 MB</td></tr>\n<tr><th scope=\"row\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-flame\"/></svg>Hono &lt;3</th><td class=\"rps\">1,235</td><td>0.500 ms</td><td>0.600 ms</td><td>0.700 ms</td><td>0.800 ms</td><td class=\"rss\">51.8 MB</td></tr>"
+    assert post == expected
+    let get = hole(results, "bench_get")?
+    assert get.contains("<tr class=\"self\"><th scope=\"row\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#i-drop\"/></svg>blood-rpc</th><td class=\"rps\">200,000</td><td>0.123 ms</td><td>1.235 ms</td><td>10.000 ms</td><td>0.001 ms</td><td class=\"rss\">2.5 MB</td></tr>")
+    assert hole(results, "bench_success")? == "99.5%"
+    assert hole(results, "bench_startup")? == "7.5 ms"
+    assert hole(results, "bench_cpu")? == "Apple &amp; &lt;M4&gt;"
+    assert hole(results, "bench_connections")? == "64"
+    assert hole(results, "bench_runs")? == "3"
+    let charts = hole(results, "bench_charts")?
+    let first = "<figure class=\"chart\"><figcaption><b>todos.get</b> <span>Read one todo</span></figcaption><ol><li class=\"self\" style=\"--share:100.0%\"><span class=\"who\">blood-rpc</span><span class=\"bar\"></span><span class=\"rps\">200,000</span></li><li style=\"--share:50.0%\"><span class=\"who\">Hono &lt;3</span><span class=\"bar\"></span><span class=\"rps\">100,000</span></li><li style=\"--share:25.0%\"><span class=\"who\">Elysia &amp; co</span><span class=\"bar\"></span><span class=\"rps\">50,000</span></li></ol></figure>"
+    assert charts.starts_with(first)
+    assert charts.contains("<figcaption><b>todos.add</b> <span>Create a todo</span></figcaption>")
+    assert charts.contains("<figcaption><b>todos.finish</b> <span>Mark a todo done</span></figcaption>")
+    assert charts.contains("<figcaption><b>todos.list</b> <span>List 100 todos as JSON</span></figcaption>")
+    assert charts.contains("<li class=\"self\" style=\"--share:25.0%\"><span class=\"who\">blood-rpc</span><span class=\"bar\"></span><span class=\"rps\">100</span></li>")
+    assert charts.contains("<li style=\"--share:100.0%\"><span class=\"who\">Hono &lt;3</span><span class=\"bar\"></span><span class=\"rps\">400</span></li>")
+}
+
+test "missing benchmark data fails Broken" {
+    let results = fixture()
+    assert (try site.values("{")).is_err()
+    assert (try site.values("{}")).is_err()
+    assert (try site.values(results.replace("\"blood\": {", "\"gone\": {"))).is_err()
+    assert (try site.values(results.replace("\"get\": {", "\"gone\": {"))).is_err()
+    assert (try site.values(results.replace("\"rps\": 200000, ", ""))).is_err()
+}
+
 test "the site builds from the README as it is" {
     provide { std.sys.Host } {
         let readme = std.sys.Fs.read_text("README.md")?
         let layout = std.sys.Fs.read_text("apps/site/templates/layout.html")?
-        let home = site.home(layout, std.sys.Fs.read_text("apps/site/templates/home.html")?, readme)?
+        let results = std.sys.Fs.read_text("blood-bench/results/latest.json")?
+        let home = site.home(layout, std.sys.Fs.read_text("apps/site/templates/home.html")?, readme, results)?
         assert home.contains("GREET")
         assert home.contains("One const, a stream of answers")
         assert home.contains("r.<span class=\"function\">stream</span>(TICKS)")

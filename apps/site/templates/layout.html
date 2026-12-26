@@ -8,10 +8,12 @@
     <meta property="og:title" content="{{title}}">
     <meta property="og:description" content="{{description}}">
     <meta property="og:type" content="website">
-    <meta name="theme-color" content="#b30a25">
+    <meta name="theme-color" content="#0a0204">
     <link rel="icon" href="{{root}}favicon.svg" type="image/svg+xml">
+    <link rel="preload" href="{{root}}fonts/go-mono-bold.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{{root}}site.css">
     <script src="{{root}}copy.js" defer></script>
+    <script src="{{root}}tabs.js" defer></script>
   </head>
   <body class="{{page}}">
     <a class="skip" href="#main">Skip to content</a>
@@ -21,10 +23,11 @@
     <header class="top">
       <div class="wrap">
         <a class="brand" href="{{root}}">
-          <svg viewBox="0 0 20 27" width="16" height="22" aria-hidden="true"><path d="M10 0c3.500 6.500 10 12 10 17a10 10 0 0 1-20 0C0 12 6.500 6.500 10 0Z" fill="currentColor"/></svg>
+          <svg viewBox="0 0 20 27" width="15" height="20" aria-hidden="true"><path d="M10 0c3.500 6.500 10 12 10 17a10 10 0 0 1-20 0C0 12 6.500 6.500 10 0Z" fill="currentColor"/></svg>
           blood-rpc
         </a>
         <nav aria-label="Main">
+          <a href="{{root}}#benchmarks">Benchmarks</a>
           <a href="{{root}}guide/"{{guide_current}}>Guide</a>
           <a class="wide" href="https://github.com/kulterryan/blood-rpc/tree/main/examples/todo">Example</a>
           <a href="https://github.com/kulterryan/blood-rpc">GitHub</a>

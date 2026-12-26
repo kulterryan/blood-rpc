@@ -1,49 +1,157 @@
+<svg class="sprite" aria-hidden="true" width="0" height="0" focusable="false">
+  <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 2.5c3.2 5 7.5 9 7.5 13a7.5 7.5 0 0 1-15 0c0-4 4.3-8 7.5-13Z" fill="currentColor"/></symbol>
+  <symbol id="i-elysia" viewBox="0 0 24 24"><path d="M10.4 5.4a1.9 1.9 0 0 1 3.2 0l5.9 9.8c.8 1.4-.2 3.2-1.8 3.2H6.3c-1.6 0-2.6-1.8-1.8-3.2l5.9-9.8Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12.6 2.6c.7 3.6 5.4 6 5.4 11a6 6 0 0 1-12 0c0-2.5 1.1-4.4 2.4-6 .2 1.6.8 2.7 1.9 3.3.1-3.2.9-5.8 2.3-8.3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 2.8 4 7.2v9.6l8 4.4 8-4.4V7.2l-8-4.4Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M4 7.2 12 11.6l8-4.4M12 11.6v9.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="m15.3 15.3 5.2 5.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="m7.4 12.2 3.1 3.1 6.1-6.5" fill="none" stroke="#120406" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13.6 2 5 13.2h5.4L9.6 22 19 10.4h-5.6L13.6 2Z" fill="currentColor"/></symbol>
+  <symbol id="i-chip" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="10" y="10" width="4" height="4" fill="currentColor"/><path d="M9.5 3v4M14.5 3v4M9.5 17v4M14.5 17v4M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 2.8h8l4 4v14.4H6V2.8Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M14 2.8v4h4M9 12h6M9 15.5h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
 <section class="hero">
+  <svg class="ribbons" viewBox="0 0 1440 300" preserveAspectRatio="xMidYMax slice" aria-hidden="true" focusable="false">
+    <defs>
+      <linearGradient id="ribbonA" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#ff3b47" stop-opacity="0"/>
+        <stop offset="0.22" stop-color="#ff3b47" stop-opacity="0.85"/>
+        <stop offset="0.55" stop-color="#ff6b74" stop-opacity="0.95"/>
+        <stop offset="0.82" stop-color="#ff3b47" stop-opacity="0.5"/>
+        <stop offset="1" stop-color="#ff3b47" stop-opacity="0"/>
+      </linearGradient>
+      <linearGradient id="ribbonB" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#ff3b47" stop-opacity="0.5"/>
+        <stop offset="0.3" stop-color="#ff3b47" stop-opacity="0.2"/>
+        <stop offset="0.62" stop-color="#ff5a64" stop-opacity="0.75"/>
+        <stop offset="1" stop-color="#ff3b47" stop-opacity="0"/>
+      </linearGradient>
+      <radialGradient id="nodeGlow">
+        <stop offset="0" stop-color="#fff0ee" stop-opacity="1"/>
+        <stop offset="0.25" stop-color="#ff7a83" stop-opacity="0.9"/>
+        <stop offset="1" stop-color="#ff3b47" stop-opacity="0"/>
+      </radialGradient>
+      <filter id="ribbonGlow" x="-10%" y="-60%" width="120%" height="220%">
+        <feGaussianBlur stdDeviation="4"/>
+      </filter>
+    </defs>
+    <g class="ribbon-drift">
+      <g fill="none" stroke-linecap="round">
+        <path d="M-20 158C150 68 300 226 480 170S820 96 1040 188s300 44 420-38" stroke="url(#ribbonA)" stroke-width="5" opacity="0.55" filter="url(#ribbonGlow)"/>
+        <path d="M-20 158C150 68 300 226 480 170S820 96 1040 188s300 44 420-38" stroke="url(#ribbonA)" stroke-width="2.2"/>
+        <path d="M-20 222C170 140 340 274 560 214S900 138 1140 222s260 34 320 6" stroke="url(#ribbonB)" stroke-width="4" opacity="0.5" filter="url(#ribbonGlow)"/>
+        <path d="M-20 222C170 140 340 274 560 214S900 138 1140 222s260 34 320 6" stroke="url(#ribbonB)" stroke-width="2"/>
+      </g>
+      <g>
+        <circle cx="198" cy="144.1" r="11" fill="url(#nodeGlow)"/><circle cx="198" cy="144.1" r="2.4" fill="#ffe3e0"/>
+        <circle cx="534" cy="154.3" r="9" fill="url(#nodeGlow)"/><circle cx="534" cy="154.3" r="2" fill="#ffe3e0"/>
+        <circle cx="1082" cy="204.5" r="10" fill="url(#nodeGlow)"/><circle cx="1082" cy="204.5" r="2.2" fill="#ffe3e0"/>
+      </g>
+    </g>
+    <g class="ribbon-drift reverse">
+      <g fill="none" stroke-linecap="round">
+        <path d="M-20 96C140 36 330 178 540 118S880 42 1100 130s250 52 360 4" stroke="url(#ribbonB)" stroke-width="4" opacity="0.45" filter="url(#ribbonGlow)"/>
+        <path d="M-20 96C140 36 330 178 540 118S880 42 1100 130s250 52 360 4" stroke="url(#ribbonB)" stroke-width="1.2"/>
+      </g>
+      <g>
+        <circle cx="352" cy="127.8" r="9" fill="url(#nodeGlow)"/><circle cx="352" cy="127.8" r="2" fill="#ffe3e0"/>
+        <circle cx="906" cy="74.8" r="10" fill="url(#nodeGlow)"/><circle cx="906" cy="74.8" r="2.2" fill="#ffe3e0"/>
+      </g>
+    </g>
+  </svg>
   <div class="wrap">
     <div class="pitch">
-      <h1>Typed RPC that runs in your veins.</h1>
-      <p>A small RPC framework for <a href="https://blood-lang.org">Blood</a>, in the spirit of <a href="https://elysiajs.com">Elysia</a>. One type. Server and client. Same bloodline.</p>
+      <h1>blood-rpc</h1>
+      <p class="pill"><svg class="icon" aria-hidden="true"><use href="#i-drop"/></svg>Typed RPC for Blood</p>
+      <p class="lede">A small RPC framework for <a href="https://blood-lang.org">Blood</a>. One type. Server and client. Same bloodline. Benchmarked head to head against Elysia and Hono.</p>
       <div class="actions">
         <a class="button" href="guide/#install">Install v0.2.0</a>
         <a class="button quiet" href="https://github.com/kulterryan/blood-rpc">View on GitHub</a>
       </div>
     </div>
-    <!-- One procedure hangs as a blood bag and feeds both sides. -->
-    <div class="circulation" role="group" aria-label="One procedure, greet, shared by the server and the client">
-      <div class="bag">
-        <svg class="fluid" viewBox="0 0 400 300" preserveAspectRatio="none" aria-hidden="true">
-          <path d="M0 40C60 22 120 22 200 40S340 58 400 40V300H0Z"/>
-        </svg>
-        <dl class="label">
-          <div class="name"><dt>const</dt><dd>GREET</dd></div>
-          <div><dt>Name</dt><dd>greet</dd></div>
-          <div><dt>Kind</dt><dd>query</dd></div>
-          <div><dt>Takes</dt><dd>Hello</dd></div>
-          <div><dt>Gives</dt><dd>str</dd></div>
-        </dl>
-      </div>
-      <svg class="tubes" viewBox="0 0 560 110" aria-hidden="true">
-        <path id="tube-server" d="M250 0V28C250 72 130 40 130 110"/>
-        <path id="tube-client" d="M310 0V28C310 72 430 40 430 110"/>
-        <circle class="drop" r="4.500"><animateMotion dur="2.600s" repeatCount="indefinite"><mpath href="#tube-server"/></animateMotion></circle>
-        <circle class="drop" r="4.500"><animateMotion dur="2.600s" begin="-1.300s" repeatCount="indefinite"><mpath href="#tube-client"/></animateMotion></circle>
-      </svg>
-      <div class="ends">
-        <div class="end"><h2>Server</h2>{{greet_server}}</div>
-        <div class="end"><h2>Client</h2>{{greet_client}}</div>
+    <div class="bench-panel">
+      <table class="bench-table">
+        <caption class="vh">POST JSON throughput, latency and peak memory for blood-rpc, Elysia and Hono</caption>
+        <thead>
+          <tr>
+            <th scope="col" class="method"><svg class="icon" aria-hidden="true"><use href="#i-cube"/></svg>POST JSON</th>
+            <th scope="col" class="rps">Req/s <span aria-hidden="true">↑</span></th>
+            <th scope="col">p50</th>
+            <th scope="col">p95</th>
+            <th scope="col">p99</th>
+            <th scope="col">p99.9</th>
+            <th scope="col">Peak RSS</th>
+          </tr>
+        </thead>
+        <tbody>{{bench_post}}</tbody>
+      </table>
+      <hr class="bench-rule">
+      <table class="bench-table">
+        <caption class="vh">GET query throughput, latency and peak memory for blood-rpc, Elysia and Hono</caption>
+        <thead>
+          <tr>
+            <th scope="col" class="method"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>GET query</th>
+            <th scope="col" class="rps">Req/s <span aria-hidden="true">↑</span></th>
+            <th scope="col">p50</th>
+            <th scope="col">p95</th>
+            <th scope="col">p99</th>
+            <th scope="col">p99.9</th>
+            <th scope="col">Peak RSS</th>
+          </tr>
+        </thead>
+        <tbody>{{bench_get}}</tbody>
+      </table>
+      <div class="bench-foot">
+        <div class="stat">
+          <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
+          <div><b>{{bench_success}}</b><span>Success rate</span></div>
+        </div>
+        <div class="stat">
+          <svg class="icon" aria-hidden="true"><use href="#i-bolt"/></svg>
+          <div><b>{{bench_startup}}</b><span>Startup to first 200</span></div>
+        </div>
+        <div class="stat">
+          <svg class="icon" aria-hidden="true"><use href="#i-chip"/></svg>
+          <div><b>{{bench_cpu}}</b><span>{{bench_connections}} connections · Median of {{bench_runs}} runs</span></div>
+        </div>
+        <div class="stat">
+          <svg class="icon" aria-hidden="true"><use href="#i-doc"/></svg>
+          <div><b><a href="https://github.com/kulterryan/blood-rpc/blob/main/blood-bench/results/latest.md">Full results</a></b><span>in <code>results/latest.md</code></span></div>
+        </div>
       </div>
     </div>
   </div>
 </section>
 
-<section class="wrap split program">
-  <div>
-    <h2>First drop</h2>
-    <p>This is the whole server. <code>GREET</code> is a <code>const</code> that holds a name, an input type and an output type. The server answers it and the client calls it, so they can't disagree.</p>
-    <p>Nothing is generated. Change <code>Hello</code> and the Blood compiler shows you every handler and call that no longer fits.</p>
-    <figure class="code wraps"><figcaption>Call it from anywhere</figcaption>{{curl}}</figure>
+<section class="benchmarks" id="benchmarks">
+  <div class="wrap">
+    <h2>Every framework, same endpoints</h2>
+    <p>Fourteen servers, one todo API, identical contracts checked before every run. Requests per second, higher is better. The load generator shares the machine, so read these as comparative, not as maximum capacity. <a href="https://github.com/kulterryan/blood-rpc/tree/main/blood-bench">How it's measured</a></p>
+    <div class="charts">{{bench_charts}}</div>
   </div>
-  <figure class="code"><figcaption>main.blood</figcaption>{{program}}</figure>
+</section>
+
+<section class="program">
+  <div class="wrap">
+    <div class="split">
+      <div>
+        <h2>First drop</h2>
+        <p>This is the whole server. <code>GREET</code> is a <code>const</code> that holds a name, an input type and an output type. The server answers it and the client calls it, so they can't disagree.</p>
+        <p>Nothing is generated. Change <code>Hello</code> and the Blood compiler shows you every handler and call that no longer fits.</p>
+        <figure class="code wraps"><figcaption>Call it from anywhere</figcaption>{{curl}}</figure>
+      </div>
+      <figure class="code"><figcaption>main.blood</figcaption>{{program}}</figure>
+    </div>
+    <!-- One procedure, GREET, hangs off a single const and feeds both ends. -->
+    <div class="both-ends" role="group" aria-label="One procedure, greet, shared by the server and the client">
+      <h3>One const, both ends</h3>
+      <p><code>GREET</code> is the whole contract. The server answers it and the client calls it, in the same type.</p>
+      <div class="ends">
+        <figure class="code wraps"><figcaption>Server</figcaption>{{greet_server}}</figure>
+        <figure class="code wraps"><figcaption>Client</figcaption>{{greet_client}}</figure>
+      </div>
+    </div>
+  </div>
 </section>
 
 <section class="screening">
@@ -86,7 +194,6 @@
 <section class="streaming">
   <div class="wrap split">
     <div>
-      <p class="eyebrow">Typed SSE streaming</p>
       <h2>One const, a stream of answers</h2>
       <p>Some answers don't fit in one value. A <code>stream</code> procedure shares its <code>const</code> the same way: the server emits typed items with <code>out.send(..)</code>, and the client reads them as Server-Sent Events.</p>
       <p><code>api.collect</code> waits for the whole stream; <code>api.stream</code> hands each item to a callback, and returning <code>false</code> stops early. The same <code>rpc.Error</code> travels in the JSON-RPC error's <code>data</code>, and OpenAPI lists streams under <code>text/event-stream</code>. Handlers finish before the response opens, so streaming is buffered SSE for finite result sets: no live producers or subscriptions yet.</p>
