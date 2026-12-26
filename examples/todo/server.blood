@@ -46,7 +46,7 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
     provide { std.sys.Host } {
         // "secret" is only for trying the example out.
         let token = std.sys.Env.var("ADMIN_TOKEN") ?? "secret"
-        provide { Store.Memory, App.Live(move token), rpc.Http.Cors(["*"]) } {
+        provide { Store.Memory, App.Live(move token), rpc.Http.Cors(["*"]), rpc.Observer.Stderr } {
             rpc.serve(7373)?
         }
     }

@@ -6,13 +6,14 @@ namespace rpc
 pub struct Client {
     pub base: str,
     priv headers: Vec<(str, str)> = [],
+    priv next_id: std.sync.Atomic<u64>,
 }
 
 /// A client for the server at `base`, such as `"http://127.0.0.1:7373"`.
 pub fn Client.new(base: str) -> Client {
     let end = base.len()
     while end > 0 && base.byte(end - 1) == '/' { end -= 1 }
-    Client { base: base[..end].clone() }
+    Client { base: base[..end].clone(), next_id: std.sync.Atomic.new<u64>(1u64) }
 }
 
 /// Sends `name: value` with every call.
@@ -26,12 +27,29 @@ pub fn Client.with_bearer(move c: Client, token: str) -> Client {
     Client.with_header(move c, "Authorization", "Bearer $token")
 }
 
-/// Builds the HTTP request for calling `name` with `input`. Streaming calls ask for events and
+/// The JSON-RPC 2.0 Request body for calling `name` with `input`. A missing `id` makes it a
+/// notification.
+priv fn envelope_body<I: std.Json>(name: str, input: I, id: Option<u64>) -> str {
+    let out = "{\"jsonrpc\":\"2.0\",\"method\":"
+    out.push(std.json.encode(name))
+    out.push(",\"params\":")
+    out.push(std.json.encode(input))
+    match id {
+        .Some(n) => {
+            out.push(",\"id\":")
+            out.push(std.text.show(n))
+        },
+        .None => {},
+    }
+    out.push("}")
+    out
+}
+
+/// Builds the HTTP request for a JSON body sent to `/rpc`. Streaming calls ask for events and
 /// use [[http.ClientTimeout.streaming]] so a quiet stream isn't cut off by a total deadline.
-priv fn request<I: std.Json>(c: Client, name: str, input: I, streaming: bool) -> http.ClientRequest fails { Error } {
-    let url = "${c.base}/rpc/"
-    std.url.encode_component(mut url, name)
-    let req0 = http.ClientRequest.post(url).with_json(input)
+priv fn post_body(c: Client, body: str, streaming: bool) -> http.ClientRequest fails { Error } {
+    let url = "${c.base}/rpc"
+    let req0 = http.ClientRequest.post(url).with_json_body(body)
     let req = if streaming { req0.with_timeout(http.ClientTimeout.streaming()) } else { req0 }
     let out: http.ClientRequest = if streaming {
         try { req.with_header("Accept", "text/event-stream")? } catch {
@@ -48,21 +66,301 @@ priv fn request<I: std.Json>(c: Client, name: str, input: I, streaming: bool) ->
     out
 }
 
+/// Builds the HTTP request for calling `name` with `input`.
+priv fn request<I: std.Json>(c: Client, name: str, input: I, streaming: bool, id: Option<u64>) -> http.ClientRequest fails { Error } {
+    let body = envelope_body(name, input, id)
+    post_body(c, body, streaming)?
+}
+
+/// Reads a JSON-RPC error Response object (`{"jsonrpc":"2.0","error":{...},"id":..}`) into an
+/// [[Error]], preferring the domain error in `error.data` when present.
+priv fn wire_error(text: str) -> Option<Error> {
+    let root = try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => return .None }
+    if !root.is_object() { return .None }
+    let error_value = match root.get_view("error") {
+        .Some(x) => x.to_owned(),
+        .None => return .None,
+    }
+    if !error_value.is_object() { return .None }
+    if error_value.get_view("data") is .Some(raw) {
+        let data_text = raw.to_owned().encode()
+        match error_from_wire_json(data_text) {
+            .Some(e) => return .Some(e),
+            .None => {},
+        }
+    }
+    let code_value = match error_value.get_view("code") {
+        .Some(x) => x.to_owned(),
+        .None => return .None,
+    }
+    let code_number = code_value.as_i64() ?? -32603
+    let message_value = match error_value.get_view("message") {
+        .Some(x) => x.to_owned(),
+        .None => return .None,
+    }
+    let message = match message_value.as_str() {
+        .Some(m) => m,
+        .None => "Internal error",
+    }
+    .Some(Error { code: Code.from_rpc_code(code_number), message })
+}
+
+/// A malformed or non-JSON-RPC answer, keeping the HTTP status when there was one.
+priv fn bad_response(name: str, status: u16, detail: str) -> Error {
+    if status >= 200 && status < 300 {
+        internal_error("`$name` answered with $detail")
+    } else {
+        internal_error("`$name` answered with HTTP $status: $detail")
+    }
+}
+
+/// Decodes a JSON-RPC 2.0 Response object's `result` as `O`, or raises its `error`. Validates
+/// `jsonrpc`, `id`, and that exactly one of `result`/`error` is present.
+priv fn decode_wire_response<O: std.Json>(text: str, name: str, expected_id: u64, status: u16) -> O fails { Error } {
+    let root = std.json.Value.parse(text) ?? fail bad_response(name, status, "something else")
+    if !root.is_object() { fail bad_response(name, status, "something else") }
+    let version_ok = match root.get_view("jsonrpc") {
+        .Some(v) => match v.as_str_view() {
+            .Some(s) => s == "2.0",
+            .None => false,
+        },
+        .None => false,
+    }
+    if !version_ok { fail internal_error("`$name` answered with a response that isn't JSON-RPC 2.0") }
+    let has_result = root.get_view("result") is .Some(_)
+    let has_error = root.get_view("error") is .Some(_)
+    if has_result == has_error {
+        fail internal_error("`$name` answered with a malformed JSON-RPC response: expected exactly one of result or error")
+    }
+    let id_value = match root.get_view("id") {
+        .Some(v) => v.to_owned(),
+        .None => fail internal_error("`$name` answered with a JSON-RPC response that has no id"),
+    }
+    if has_result {
+        let id_matches = match id_value.as_u64() {
+            .Some(got) => got == expected_id,
+            .None => false,
+        }
+        if !id_matches {
+            fail internal_error("`$name` answered with a different JSON-RPC id than the request")
+        }
+        let result_value = match root.get_view("result") {
+            .Some(x) => x.to_owned(),
+            .None => fail internal_error("`$name` answered with something else"),
+        }
+        let result_text = result_value.encode()
+        try { std.json.decode<O>(result_text)? } catch {
+            bad => fail internal_error("`$name` answered with something else: ${bad.format()}")
+        }
+    } else {
+        let id_is_expected = match id_value.as_u64() {
+            .Some(got) => got == expected_id,
+            .None => id_value.is_null(),
+        }
+        if !id_is_expected {
+            fail internal_error("`$name` answered with a different JSON-RPC id than the request")
+        }
+        match wire_error(text) {
+            .Some(e) => fail e,
+            .None => fail internal_error("`$name` answered with an error that couldn't be read"),
+        }
+    }
+}
+
 /// Calls `proc` with `input`. A handler's [[Error]] arrives as it was raised; a server that can't
 /// be reached fails with [[Code.Unavailable]].
 pub fn Client.call<I: std.Json, O: std.Json>(c: Client, proc: Proc<I, O>, input: I) -> O needs { http.Call } fails { Error } {
-    let req = request(c, proc.name, input, false)?
+    let id: u64 = c.next_id.fetch_add(1u64, std.sync.Ordering.AcqRel)
+    let req = request(c, proc.name, input, false, .Some(id))?
     let answer = try { http.Call.execute(req)? } catch {
         e => fail unavailable("can't call `${proc.name}`: ${e.describe()}")
     }
-    let text = std.bytes.to_str(answer.bytes()) ?? fail internal_error("`${proc.name}` answered with text that isn't UTF-8")
-    if !answer.is_ok() {
-        let failure = std.json.decode<Failure>(text) ?? fail internal_error("`${proc.name}` answered with status ${answer.status}")
-        fail failure.error
+    let status: u16 = answer.status
+    let text = std.bytes.to_str(answer.bytes()) ?? fail bad_response(proc.name, status, "text that isn't UTF-8")
+    decode_wire_response<O>(text, proc.name, id, status)?
+}
+
+/// Sends `proc` as a JSON-RPC notification (no `id`). The server executes it but returns no
+/// response, so a handler failure is not reported to the caller.
+pub fn Client.notify<I: std.Json, O: std.Json>(c: Client, proc: Proc<I, O>, input: I) -> () needs { http.Call } fails { Error } {
+    let req = request(c, proc.name, input, false, .None)?
+    let answer = try { http.Call.execute(req)? } catch {
+        e => fail unavailable("can't call `${proc.name}`: ${e.describe()}")
     }
-    try { std.json.decode<O>(text)? } catch {
-        bad => fail internal_error("`${proc.name}` answered with something else: ${bad.format()}")
+    let status: u16 = answer.status
+    if status == 204 { return }
+    let text = std.bytes.to_str(answer.bytes()) ?? ""
+    if !text.is_empty() {
+        match wire_error(text) {
+            .Some(e) => fail e,
+            .None => {},
+        }
     }
+    if status >= 200 && status < 300 {
+        fail internal_error("`${proc.name}` answered a notification with HTTP $status")
+    }
+    fail internal_error("`${proc.name}` rejected the notification with HTTP $status")
+}
+
+/// One call queued for [[Client.batch]]. Build it with [[batch_call]] or [[batch_notify]].
+pub struct BatchCall {
+    priv method: str,
+    priv params: str,
+    priv notification: bool,
+}
+
+/// Queues a regular batch request for `proc` with `input`.
+pub fn batch_call<I: std.Json, O: std.Json>(proc: Proc<I, O>, input: I) -> BatchCall {
+    BatchCall { method: proc.name.clone(), params: std.json.encode(input), notification: false }
+}
+
+/// Queues a notification for `proc` in a batch: it executes but produces no [[BatchResult]].
+pub fn batch_notify<I: std.Json, O: std.Json>(proc: Proc<I, O>, input: I) -> BatchCall {
+    BatchCall { method: proc.name.clone(), params: std.json.encode(input), notification: true }
+}
+
+/// One response from [[Client.batch]], in the same order as its non-notification [[BatchCall]]s.
+pub struct BatchResult {
+    /// Position of the call in the original batch.
+    pub index: u64,
+    priv result: Option<str>,
+    priv failure: Option<Error>,
+}
+
+/// Whether this call succeeded.
+pub fn BatchResult.ok(r: BatchResult) -> bool {
+    match r.failure {
+        .Some(_) => false,
+        .None => r.result is .Some(_),
+    }
+}
+
+/// The error this call failed with, if it failed.
+pub fn BatchResult.err(r: BatchResult) -> Option<Error> {
+    match r.failure {
+        .Some(e) => .Some(e.clone()),
+        .None => .None,
+    }
+}
+
+/// Decodes this call's `result` as `O`, or raises its error.
+pub fn BatchResult.result<O: std.Json>(r: BatchResult, name: str = "") -> O fails { Error } {
+    match r.failure.clone() {
+        .Some(e) => fail e,
+        .None => {},
+    }
+    match r.result.clone() {
+        .Some(text) => try {
+            std.json.decode<O>(text)?
+        } catch {
+            bad => fail internal_error("batch result isn't the expected output: ${bad.format()}")
+        },
+        .None => fail internal_error("batch call `${name}` has no result"),
+    }
+}
+
+/// Sends several calls in one JSON-RPC batch and returns their results in the order of the
+/// non-notification calls. Notifications run on the server and have no result entry.
+pub fn Client.batch(c: Client, calls: Vec<BatchCall>) -> Vec<BatchResult> needs { http.Call } fails { Error } {
+    if calls.is_empty() { return [] }
+    let body = "["
+    let has_requests = false
+    for i in 0..calls.len() {
+        if i > 0 { body.push(",") }
+        body.push("{\"jsonrpc\":\"2.0\",\"method\":")
+        body.push(std.json.encode(calls[i].method.clone()))
+        body.push(",\"params\":")
+        body.push(calls[i].params.clone())
+        if !calls[i].notification {
+            body.push(",\"id\":")
+            body.push(std.text.show(i + 1u64))
+            has_requests = true
+        }
+        body.push("}")
+    }
+    body.push("]")
+    let req = post_body(c, body, false)?
+    let answer = try { http.Call.execute(req)? } catch {
+        e => fail unavailable("can't call batch: ${e.describe()}")
+    }
+    let status: u16 = answer.status
+    let text = std.bytes.to_str(answer.bytes()) ?? fail bad_response("batch", status, "text that isn't UTF-8")
+    if !has_requests {
+        if status == 204 { return [] }
+        if !text.is_empty() {
+            match wire_error(text) {
+                .Some(e) => fail e,
+                .None => {},
+            }
+        }
+        if status == 200 && text.is_empty() { return [] }
+        fail bad_response("batch", status, "something else")
+    }
+    let root = std.json.Value.parse(text) ?? fail bad_response("batch", status, "something else")
+    if root.is_object() {
+        match wire_error(text) {
+            .Some(e) => fail e,
+            .None => {},
+        }
+        fail bad_response("batch", status, "something else")
+    }
+    if !root.is_array() { fail bad_response("batch", status, "something else") }
+    let by_id: Map<u64, BatchResult> = Map.new()
+    let count = root.len()
+    for j in 0..count {
+        let element = match root.at_view(j) {
+            .Some(v) => v.to_owned(),
+            .None => continue,
+        }
+        if !element.is_object() { fail internal_error("batch answered with a malformed JSON-RPC response") }
+        let version_ok = match element.get_view("jsonrpc") {
+            .Some(v) => match v.as_str_view() {
+                .Some(s) => s == "2.0",
+                .None => false,
+            },
+            .None => false,
+        }
+        if !version_ok { fail internal_error("batch answered with a response that isn't JSON-RPC 2.0") }
+        let has_result = element.get_view("result") is .Some(_)
+        let has_error = element.get_view("error") is .Some(_)
+        if has_result == has_error { fail internal_error("batch answered with a malformed JSON-RPC response") }
+        let response_id = match element.get_view("id") {
+            .Some(v) => match v.as_u64() {
+                .Some(n) => n,
+                .None => fail internal_error("batch answered with a non-numeric id"),
+            },
+            .None => fail internal_error("batch answered with a response that has no id"),
+        }
+        if has_error {
+            match wire_error(element.encode()) {
+                .Some(e) => {
+                    let _ = by_id.put(response_id, BatchResult { index: 0, result: .None, failure: .Some(e) })
+                },
+                .None => fail internal_error("batch answered with an error that couldn't be read"),
+            }
+        } else {
+            let result_value = match element.get_view("result") {
+                .Some(v) => v.to_owned(),
+                .None => fail internal_error("batch answered with a malformed JSON-RPC response"),
+            }
+            let _ = by_id.put(response_id, BatchResult { index: 0, result: .Some(result_value.encode()), failure: .None })
+        }
+    }
+    let out: Vec<BatchResult> = []
+    for i in 0..calls.len() {
+        if calls[i].notification { continue }
+        let id = i + 1u64
+        match by_id.remove(id) {
+            .Some(entry) => {
+                let result = entry
+                result.index = i
+                out.push(result)
+            },
+            .None => fail internal_error("batch response is missing the answer for call ${i}"),
+        }
+    }
+    if by_id.len() != 0 { fail internal_error("batch answered with an unexpected id") }
+    out
 }
 
 /// Calls the streaming procedure `proc` with `input` and passes each item to `on_item`, in order.
@@ -78,7 +376,8 @@ pub fn Client.stream<I: std.Json, O: std.Json>(
     input: I,
     on_item: (move O) -> bool,
 ) -> () needs { http.Call } fails { Error } {
-    let stream = EventStream.open(request(c, proc.name, input, true)?, proc.name)?
+    let id: u64 = c.next_id.fetch_add(1u64, std.sync.Ordering.AcqRel)
+    let stream = EventStream.open(request(c, proc.name, input, true, .Some(id))?, proc.name)?
     defer EventStream.close(move stream)
     loop {
         let next: Option<O> = stream.next<O>()?
@@ -93,7 +392,8 @@ pub fn Client.collect<I: std.Json, O: std.Json>(
     proc: StreamProc<I, O>,
     input: I,
 ) -> Vec<O> needs { http.Call } fails { Error } {
-    let stream = EventStream.open(request(c, proc.name, input, true)?, proc.name)?
+    let id: u64 = c.next_id.fetch_add(1u64, std.sync.Ordering.AcqRel)
+    let stream = EventStream.open(request(c, proc.name, input, true, .Some(id))?, proc.name)?
     defer EventStream.close(move stream)
     let out: Vec<O> = []
     loop {
@@ -114,8 +414,9 @@ priv struct EventStream {
     priv name: str,
 }
 
-/// Opens `req`, turns a non-2xx answer into the handler's [[Error]] (closing the body), and checks
-/// that a successful answer really is an event stream.
+/// Opens `req`, turns an error answer (a non-2xx status or a JSON-RPC error object) into the
+/// handler's [[Error]] while closing the body, and checks that a successful answer really is an
+/// event stream.
 priv fn EventStream.open(req: http.ClientRequest, name: str) -> EventStream needs { http.Call } fails { Error } {
     let opened = try { http.Call.open(req)? } catch {
         e => fail unavailable("can't call `$name`: ${e.describe()}")
@@ -127,8 +428,7 @@ priv fn EventStream.open(req: http.ClientRequest, name: str) -> EventStream need
     let kind = headers.get("Content-Type") ?? ""
     let media = kind.split(";")[0].trim()
     if !std.text.eq_ignore_ascii_case(media, "text/event-stream") {
-        http.Call.close_body_quiet(move body)
-        fail internal_error("`$name` didn't answer with an event stream")
+        fail error_for_stream(move body, status, name)
     }
     EventStream {
         body,
@@ -155,6 +455,12 @@ priv fn EventStream.next<O: std.Json>(mut stream: EventStream) -> Option<O> need
                     }
                     return .Some(item)
                 }
+                if ev.event == "error" {
+                    match wire_error(ev.data) {
+                        .Some(e) => fail e,
+                        .None => fail internal_error("`${stream.name}` sent a stream error that couldn't be read"),
+                    }
+                }
             },
             .None => {
                 stream.buf.clear()
@@ -175,8 +481,8 @@ priv fn EventStream.close(move stream: EventStream) needs { http.Call } {
     http.Call.close_body_quiet(move body)
 }
 
-/// Reads a failed streaming call's error body and turns it into the [[Error]] to raise. Always
-/// closes `body`.
+/// Reads a failed streaming call's error body (a JSON-RPC error Response object) and turns it
+/// into the [[Error]] to raise. Always closes `body`.
 priv fn error_for_stream(move body: http.BodyHandle, status: u16, name: str) -> Error needs { http.Call } {
     let text: str = try { read_body_text(mut body, name)? } catch {
         e => {
@@ -185,8 +491,15 @@ priv fn error_for_stream(move body: http.BodyHandle, status: u16, name: str) -> 
         },
     }
     http.Call.close_body_quiet(move body)
-    let failure = std.json.decode<Failure>(text) ?? return internal_error("`$name` answered with status $status")
-    failure.error
+    match wire_error(text) {
+        .Some(e) => return e,
+        .None => {},
+    }
+    if status >= 200 && status < 300 {
+        internal_error("`$name` didn't answer with an event stream")
+    } else {
+        internal_error("`$name` answered with status $status")
+    }
 }
 
 /// Reads the whole (small) error body of a failed streaming call as text.

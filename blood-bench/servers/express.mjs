@@ -1,10 +1,16 @@
 // Express benchmark server. Run with `node servers/express.mjs`.
-// Implements the shared CRUD RPC benchmark contract.
+// Implements the shared JSON-RPC 2.0 CRUD benchmark contract on POST /rpc.
 import express from 'express'
 
 const PORT = 4111
 const SEED_COUNT = 100
 const MAX_TODOS = 200
+
+const PARSE_ERROR = -32700
+const INVALID_REQUEST = -32600
+const METHOD_NOT_FOUND = -32601
+const INVALID_PARAMS = -32602
+const NOT_FOUND = -32004
 
 function seedTodos() {
 	const todos = []
@@ -35,27 +41,40 @@ function isValidTitle(value) {
 	return typeof value === 'string' && value.length >= 1 && value.length <= 100
 }
 
-function parseInputObject(raw) {
-	if (typeof raw !== 'string') return null
-	try {
-		const parsed = JSON.parse(raw)
-		return isPlainObject(parsed) ? parsed : null
-	} catch {
-		return null
+const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key)
+
+function rpcResultBody(id, result) {
+	return { jsonrpc: '2.0', result, id }
+}
+
+function rpcErrorBody(id, code, message) {
+	return { jsonrpc: '2.0', error: { code, message }, id }
+}
+
+function parseRpcRequest(value) {
+	if (!isPlainObject(value)) return null
+	if (value.jsonrpc !== '2.0') return null
+	if (typeof value.method !== 'string') return null
+	if (hasOwn(value, 'params') && !isPlainObject(value.params)) return null
+	if (hasOwn(value, 'id')) {
+		const id = value.id
+		if (id !== null && typeof id !== 'string' && typeof id !== 'number') return null
+	}
+	return {
+		idPresent: hasOwn(value, 'id'),
+		id: value.id,
+		method: value.method,
+		params: hasOwn(value, 'params') ? value.params : {}
 	}
 }
 
-function listTodos(input) {
-	if (!isPlainObject(input)) return null
-	const done = input.done
-	if (done === null || done === undefined) return todos.map((t) => ({ ...t }))
-	if (typeof done === 'boolean') return todos.filter((t) => t.done === done).map((t) => ({ ...t }))
-	return null
+function listTodos(done) {
+	if (done === null) return todos.map((t) => ({ ...t }))
+	return todos.filter((t) => t.done === done).map((t) => ({ ...t }))
 }
 
-function getTodo(input) {
-	if (!isPlainObject(input) || !isValidId(input.id)) return null
-	const todo = todos.find((t) => t.id === input.id)
+function getTodo(id) {
+	const todo = todos.find((t) => t.id === id)
 	return todo ? { id: todo.id, title: todo.title, done: todo.done } : null
 }
 
@@ -77,70 +96,100 @@ function finishTodo(id) {
 	return { id: todo.id, title: todo.title, done: todo.done }
 }
 
+function parseFilter(params) {
+	const done = params.done
+	if (done === undefined || done === null) return { ok: true, done: null }
+	if (typeof done === 'boolean') return { ok: true, done }
+	return { ok: false }
+}
+
+function invalidParams() {
+	return { ok: false, code: INVALID_PARAMS, message: 'Invalid params' }
+}
+
+function notFound() {
+	return { ok: false, code: NOT_FOUND, message: 'Not found' }
+}
+
+function dispatch(method, params) {
+	switch (method) {
+		case 'todos.list': {
+			const filter = parseFilter(params)
+			if (!filter.ok) return invalidParams()
+			return { ok: true, result: listTodos(filter.done) }
+		}
+		case 'todos.get': {
+			if (!isValidId(params.id)) return invalidParams()
+			const todo = getTodo(params.id)
+			if (todo === null) return notFound()
+			return { ok: true, result: todo }
+		}
+		case 'todos.add': {
+			if (!isValidTitle(params.title)) return invalidParams()
+			return { ok: true, result: addTodo(params.title) }
+		}
+		case 'todos.finish': {
+			if (!isValidId(params.id)) return invalidParams()
+			const todo = finishTodo(params.id)
+			if (todo === null) return notFound()
+			return { ok: true, result: todo }
+		}
+		case 'todos.reset':
+			return { ok: true, result: resetState() }
+		case 'todos.watch': {
+			const filter = parseFilter(params)
+			if (!filter.ok) return invalidParams()
+			return { ok: true, stream: listTodos(filter.done) }
+		}
+		default:
+			return { ok: false, code: METHOD_NOT_FOUND, message: 'Method not found' }
+	}
+}
+
 const app = express()
 app.disable('etag')
 app.disable('x-powered-by')
 
-function badInput(res) {
-	return res.status(422).json({ error: 'invalid input' })
-}
-
-function notFound(res) {
-	return res.status(404).json({ error: 'not found' })
-}
-
-app.get('/rpc/todos.list', (req, res) => {
-	const input = parseInputObject(req.query.input)
-	if (!input) return badInput(res)
-	const result = listTodos(input)
-	if (result === null) return badInput(res)
-	return res.json(result)
-})
-
-app.get('/rpc/todos.get', (req, res) => {
-	const input = parseInputObject(req.query.input)
-	if (!input || !isValidId(input.id)) return badInput(res)
-	const todo = getTodo(input)
-	if (todo === null) return notFound(res)
-	return res.json(todo)
-})
-
-app.post('/rpc/todos.watch', express.json(), (req, res) => {
-	const body = req.body
-	if (!isPlainObject(body)) return badInput(res)
-	const done = body.done
-	if (done !== undefined && done !== null && typeof done !== 'boolean') return badInput(res)
-	const items = typeof done === 'boolean' ? todos.filter((todo) => todo.done === done) : todos
-	res.status(200)
-	res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
-	res.setHeader('Cache-Control', 'no-cache')
-	for (const todo of items) {
-		res.write(`event: item\ndata: ${JSON.stringify(todo)}\n\n`)
+app.post('/rpc', express.json({ strict: false }), (req, res) => {
+	const parsed = parseRpcRequest(req.body)
+	if (parsed === null) {
+		return res.status(200).json(rpcErrorBody(null, INVALID_REQUEST, 'Invalid Request'))
 	}
-	res.end()
+
+	const outcome = dispatch(parsed.method, parsed.params)
+
+	if (!parsed.idPresent) {
+		res.status(204).end()
+		return
+	}
+
+	if (!outcome.ok) {
+		return res.status(200).json(rpcErrorBody(parsed.id, outcome.code, outcome.message))
+	}
+	if (outcome.stream) {
+		res.status(200)
+		res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+		res.setHeader('Cache-Control', 'no-cache')
+		for (const todo of outcome.stream) {
+			res.write(`event: item\ndata: ${JSON.stringify(todo)}\n\n`)
+		}
+		res.end()
+		return
+	}
+	return res.status(200).json(rpcResultBody(parsed.id, outcome.result))
 })
 
-app.post('/rpc/todos.add', express.json(), (req, res) => {
-	const body = req.body
-	if (!isPlainObject(body) || !isValidTitle(body.title)) return badInput(res)
-	return res.json(addTodo(body.title))
-})
-
-app.post('/rpc/todos.finish', express.json(), (req, res) => {
-	const body = req.body
-	if (!isPlainObject(body) || !isValidId(body.id)) return badInput(res)
-	const todo = finishTodo(body.id)
-	if (todo === null) return notFound(res)
-	return res.json(todo)
-})
-
-app.post('/rpc/todos.reset', express.json(), (req, res) => {
-	return res.json(resetState())
-})
-
-// Malformed JSON (and other body-parser failures) must answer 422 JSON, not Express's default HTML error page.
+// Malformed JSON must answer a JSON-RPC Parse error with HTTP 200, not Express's default HTML error page.
 app.use((err, _req, res, _next) => {
-	badInput(res)
+	if (
+		err &&
+		(err.type === 'entity.parse.failed' ||
+			(err instanceof SyntaxError && err.status === 400))
+	) {
+		res.status(200).json(rpcErrorBody(null, PARSE_ERROR, 'Parse error'))
+		return
+	}
+	res.status(500).json({ error: 'internal error' })
 })
 
 app.listen(PORT, '127.0.0.1', () => {

@@ -1,40 +1,44 @@
 # 🩸 blood-bench
 
-HTTP throughput and latency benchmark comparing **blood-rpc** with the frameworks [Hyper](https://hyperjs.ai/) compares against — **Bun.serve, Elysia 1.4, Elysia 2 RC, Hono, h3, Hyper, Fastify, Koa, Express, Nest, Laravel, Gin and Echo** — on the same realistic todo CRUD + SSE streaming RPC API.
+HTTP throughput and latency benchmark comparing **blood-rpc** with the frameworks [Hyper](https://hyperjs.ai/) compares against — **Bun.serve, Elysia 1.4, Elysia 2 RC, Hono, h3, Hyper, Fastify, Koa, Express, Nest, Laravel, Gin and Echo** — on the same realistic todo CRUD + SSE streaming JSON-RPC 2.0 API over `POST /rpc`.
 
 Every target receives the exact same requests from the same load generator (`oha`), backed by the same seeded, bounded in-memory store, so differences come from the framework and runtime rather than route shape, payload or logic.
 
 ## What is being tested right now
 
-A small todo service, mirroring the domain of [`examples/todo`](../examples/todo), exposed over the blood-rpc wire format (`GET /rpc/{name}?input=<json>` for queries, `POST /rpc/{name}` JSON body for mutations):
+A small todo service, mirroring the domain of [`examples/todo`](../examples/todo), exposed over the canonical JSON-RPC 2.0 wire: every request is `POST /rpc` with `Content-Type: application/json` and a JSON-RPC 2.0 Request object, for example `{"jsonrpc":"2.0","method":"todos.get","params":{"id":42},"id":1}`. `id` may be a number or string and is echoed exactly.
 
-| Operation | Request | Response |
+Success responses are HTTP `200 application/json` with `{"jsonrpc":"2.0","result":<value>,"id":<id>}`. Errors are also HTTP `200 application/json` with `{"jsonrpc":"2.0","error":{"code":<integer>,"message":"<string>"},"id":<id>}` (Blood also includes the domain error in `error.data`).
+
+| Operation | Request `params` | Result / error |
 |---|---|---|
-| `todos.list` | `GET /rpc/todos.list?input={}` (also `{"done":true\|false\|null}`) | `200`, JSON array of todos in the store |
-| `todos.get` | `GET /rpc/todos.get?input={"id":42}` | `200`, one todo, or `404` if missing |
-| `todos.add` | `POST /rpc/todos.add` with `{"title":"buy milk"}` | `200`, created todo with `id` starting at `101` |
-| `todos.finish` | `POST /rpc/todos.finish` with `{"id":41}` | `200`, updated todo with `done:true` |
-| `todos.watch` | `POST /rpc/todos.watch` with `{}` (also `{"done":true\|false\|null}`) | `200 text/event-stream`, one `event: item` per matching todo in the store |
-| `todos.reset` | `POST /rpc/todos.reset` with `{}` | `200 {"count":100}` (not measured; resets state) |
+| `todos.list` | `{}` or `{"done":true\|false\|null}` | array of matching todos in the store |
+| `todos.get` | `{"id":42}` | one todo; missing todo -> error `-32004` |
+| `todos.add` | `{"title":"buy milk"}` | created todo with `id` starting at `101` |
+| `todos.finish` | `{"id":41}` | updated todo with `done:true`; missing todo -> error `-32004` |
+| `todos.watch` | `{}` or `{"done":true\|false\|null}` | `200 text/event-stream`, one `event: item` per matching todo in the store (raw todo JSON, not a JSON-RPC envelope) |
+| `todos.reset` | `{}` | result `{"count":100}` (not measured; resets state) |
 
 Todo JSON shape: `{"id":<number>,"title":"...","done":<bool>}`.
 
-State rules shared by every server:
+State and protocol rules shared by every server:
 
 - **Seed:** 100 todos, ids `1..100`, title `"todo <id>"`, `done = (id % 2 === 0)`, ascending order.
 - **Add:** title must be a string of length 1..100; `nextId` starts at `101`; if the store has fewer than 200 items it appends, otherwise it overwrites slot `(id - 1) % 200`. This ring buffer keeps memory bounded during long write runs.
-- **Validation:** invalid input returns `422` JSON; missing todo on `get`/`finish` returns `404` JSON. `todos.watch` uses the same `Filter` input and rejects a non-boolean `done` with `422` JSON.
+- **Validation:** invalid params/validation returns JSON-RPC error `-32602` at HTTP `200 application/json`; a missing todo on `get`/`finish` returns `-32004`; an unknown method returns `-32601`; an invalid request returns `-32600`; malformed JSON returns `-32700`. `todos.watch` uses the same `Filter` params and rejects a non-boolean `done` with JSON-RPC error `-32602` at HTTP `200 application/json` (not an SSE stream). Error messages are short; contract checks assert codes (and optionally Blood's domain `error.data`), not exact message text.
+- **Stream extension:** `todos.watch` responds to a JSON-RPC request at `POST /rpc` with `Accept: text/event-stream` as HTTP `200 text/event-stream`, writing the same raw `event: item\ndata: <todo JSON>\n\n` frames as before rather than wrapping each item in a JSON-RPC response. Streams are called as a single Request, not inside a batch.
+- **Notifications and batches:** a Request without `id` is a notification and answers `204 No Content` after running the procedure; a batch Array answers with an Array of Response objects, one per non-notification.
 - **Reset:** the benchmark calls `todos.reset` before each scenario's warmup/measurement so every scenario starts from the same seed state (for `todos.add` the warmup and measured windows share one run as usual).
 
-Before measuring each server on every run, `bench.mjs` verifies the full contract: seeded list (all, `done:true`, `done:false`), `watch` SSE (all/filtered items in order, `text/event-stream`, invalid filter), `get` hit/miss/invalid id, `add` valid/empty/101-char/100-char title, `finish` update/miss/invalid id, and that `reset` restores the seed.
+Before measuring each server on every run, `bench.mjs` verifies the full contract: JSON-RPC result envelopes with id echo (including a string id), seeded list (all, `done:true`, `done:false`), `watch` SSE (all/filtered items in order, `text/event-stream`, invalid filter error `-32602`), `get` hit/miss (`-32004`)/invalid id (`-32602`)/missing id param (`-32602`), unknown method (`-32601`), `add` valid/empty/101-char/100-char title, `finish` update/miss/invalid id/negative id, and that `reset` restores the seed.
 
-Measured scenarios (each target gets the same requests):
+Measured scenarios (each target gets the same JSON-RPC requests):
 
-- **`list`** — reads 100 todos and serializes a ~4 KB JSON array (large read payload)
-- **`get`** — reads one todo via JSON query input (small read payload)
-- **`add`** — validates and creates a todo in the bounded store (small write payload)
-- **`update`** (`todos.finish`) — validates and mutates an existing todo (small write payload)
-- **`stream`** (`todos.watch`) — streams the matching todos as Server-Sent Events (100 `event: item` frames for the seed state, ~6 KB total)
+- **`list`** — `todos.list` over `POST /rpc`: reads 100 todos and returns a ~4 KB JSON array inside a JSON-RPC result envelope (large read payload)
+- **`get`** — `todos.get` over `POST /rpc`: reads one todo via JSON-RPC params (small read payload)
+- **`add`** — `todos.add` over `POST /rpc`: validates and creates a todo in the bounded store (small write payload)
+- **`update`** (`todos.finish`) — `todos.finish` over `POST /rpc`: validates and mutates an existing todo (small write payload)
+- **`stream`** (`todos.watch`) — `todos.watch` over `POST /rpc` with `Accept: text/event-stream`: streams the matching todos as Server-Sent Events (100 `event: item` frames for the seed state, ~6 KB total)
 
 Metrics collected with `oha`:
 
@@ -51,22 +55,22 @@ The report is the **median of 3 independent server process runs**; target/scenar
 
 | Target | Example | Runtime | Validation / style |
 |---|---|---|---|
-| `blood-rpc` | [`servers/blood/`](servers/blood) | Blood native (`blood build --release`, port 4101) | `Title` 1..100, `ById` u64, `Filter` Option\<bool\>, derived `rpc.Type`; `Store.Memory` service |
-| `Bun.serve` | [`servers/bun.ts`](servers/bun.ts) | Bun (4104) | manual guards (raw runtime baseline) |
-| `Elysia` | [`servers/elysia.ts`](servers/elysia.ts) | Bun (4102) | Elysia 1.4 TypeBox schema on `add`/`finish`; manual JSON query parsing |
-| `Elysia 2 RC` | [`servers/elysia2.ts`](servers/elysia2.ts) | Bun (4105) | Elysia 2.0 RC schema via `elysia2` alias, `(path, hook, handler)` order |
-| `Hono` | [`servers/hono.ts`](servers/hono.ts) | Bun (4103) | manual guards |
-| `h3` | [`servers/h3.ts`](servers/h3.ts) | Bun (4107) | manual guards; h3 v2 `H3` + `readBody`/`getQuery` |
-| `Hyper` | [`servers/hyper.ts`](servers/hyper.ts) | Bun (4113) | valibot Standard Schema on bodies + transformed query; `MINIMAL_SECURITY` |
-| `Fastify` | [`servers/fastify.mjs`](servers/fastify.mjs) | Node.js (4109) | manual guards |
-| `Koa` | [`servers/koa.mjs`](servers/koa.mjs) | Node.js (4110) | manual guards; `@koa/router` + `@koa/bodyparser` |
-| `Express` | [`servers/express.mjs`](servers/express.mjs) | Node.js (4111) | manual guards; `etag`/`x-powered-by` disabled |
-| `Nest` | [`servers/nest.mjs`](servers/nest.mjs) | Node.js (4112) | manual guards + `UnprocessableEntityException`/`NotFoundException`; Express adapter |
-| `Laravel` | [`servers/laravel/`](servers/laravel) | PHP via Octane + FrankenPHP (4114) | `TodoBench` static state service + manual JSON validation; stateless API routes |
-| `Gin` | [`servers/gin/main.go`](servers/gin/main.go) | Go (4106) | Gin binding on `add`; manual JSON checks on other routes; mutex-protected store |
+| `blood-rpc` | [`servers/blood/`](servers/blood) | Blood native (`blood build --release`, port 4101) | `Title` 1..100, `ById` u64, `Filter` Option\<bool\>, derived `rpc.Type`; `Store.Memory` service; `rpc.Http` canonical JSON-RPC 2.0 |
+| `Bun.serve` | [`servers/bun.ts`](servers/bun.ts) | Bun (4104) | manual JSON-RPC dispatch + guards (raw runtime baseline) |
+| `Elysia` | [`servers/elysia.ts`](servers/elysia.ts) | Bun (4102) | Elysia 1.4 TypeBox schema on `add`/`finish`; manual JSON-RPC dispatch |
+| `Elysia 2 RC` | [`servers/elysia2.ts`](servers/elysia2.ts) | Bun (4105) | Elysia 2.0 RC schema via `elysia2` alias, `(path, hook, handler)` order; manual JSON-RPC dispatch |
+| `Hono` | [`servers/hono.ts`](servers/hono.ts) | Bun (4103) | manual JSON-RPC dispatch + guards |
+| `h3` | [`servers/h3.ts`](servers/h3.ts) | Bun (4107) | manual JSON-RPC dispatch + guards; h3 v2 `H3` + `readBody` |
+| `Hyper` | [`servers/hyper.ts`](servers/hyper.ts) | Bun (4113) | valibot Standard Schema on `params`/bodies; manual JSON-RPC dispatch; `MINIMAL_SECURITY` |
+| `Fastify` | [`servers/fastify.mjs`](servers/fastify.mjs) | Node.js (4109) | manual JSON-RPC dispatch + guards |
+| `Koa` | [`servers/koa.mjs`](servers/koa.mjs) | Node.js (4110) | manual JSON-RPC dispatch + guards; `@koa/router` + `@koa/bodyparser` |
+| `Express` | [`servers/express.mjs`](servers/express.mjs) | Node.js (4111) | manual JSON-RPC dispatch + guards; `etag`/`x-powered-by` disabled |
+| `Nest` | [`servers/nest.mjs`](servers/nest.mjs) | Node.js (4112) | manual JSON-RPC dispatch + guards; Express adapter |
+| `Laravel` | [`servers/laravel/`](servers/laravel) | PHP via Octane + FrankenPHP (4114) | `TodoBench` static state service + manual JSON-RPC dispatch/validation; stateless API route |
+| `Gin` | [`servers/gin/main.go`](servers/gin/main.go) | Go (4106) | Gin binding on `add`; manual JSON checks on other methods; mutex-protected store |
 | `Echo` | [`servers/echo/main.go`](servers/echo/main.go) | Go (4108) | manual JSON validation; mutex-protected store |
 
-Every target also serves `todos.watch` as `text/event-stream`, writing one `event: item` frame per matching todo. Blood uses `rpc.stream` / `r.stream` (buffered SSE); the other targets use their native streaming response or SSE helper while keeping the same wire format and filter semantics.
+Every target also serves `todos.watch` for a JSON-RPC request to `POST /rpc` with `Accept: text/event-stream`, writing one `event: item` frame per matching todo (raw todo JSON, not a JSON-RPC envelope). An invalid filter returns a JSON-RPC `-32602` error at HTTP `200 application/json` instead of opening the stream. Blood uses `rpc.stream` / `r.stream` (buffered SSE); the other targets use their native streaming response or SSE helper while keeping the same wire format and filter semantics.
 
 ## Hyper parity
 
@@ -74,7 +78,7 @@ Hyper's published benchmark compares 12 frameworks: Hyper (minimal), Hono, Elysi
 
 Important differences from Hyper's published table:
 
-- Hyper measures TechEmpower-style routes (`GET /plaintext`, `GET /json`, `GET /users/:id?name=ada`, `POST /users`) with pipeline depth 16 for plaintext. `blood-bench` instead runs a **realistic todo CRUD + SSE RPC suite** over the shared blood-rpc wire contract so **blood-rpc can participate without special-casing**; results are comparative across these 14 targets, not directly comparable to Hyper's published numbers.
+- Hyper measures TechEmpower-style routes (`GET /plaintext`, `GET /json`, `GET /users/:id?name=ada`, `POST /users`) with pipeline depth 16 for plaintext. `blood-bench` instead runs a **realistic todo CRUD + SSE JSON-RPC 2.0 suite** over the shared `POST /rpc` wire contract so **blood-rpc can participate without special-casing**; results are comparative across these 14 targets, not directly comparable to Hyper's published numbers.
 - Hyper's published data uses Bun 1.5.0 with AOT-compiled binaries (`bun compile --production --trim`). Here the Bun family runs via `bun run` (JIT) on Bun 1.4.4.
 - Hyper's `realWorldRps` is the average of Params+query and JSON POST; not a separate measurement here. We report per-operation throughput, latency percentiles, startup and peak RSS; bundle size is not tracked.
 - Hyper runs Go targets with `GOMAXPROCS=1`; we do the same for Gin and Echo. Hyper uses `MINIMAL_SECURITY` for Hyper; our Hyper target does too.
@@ -121,7 +125,7 @@ bun run bench        # full run: 14 targets x 3 runs x 5 scenarios x (3s measure
 The default run:
 
 1. Builds the Blood server (`blood build bench.main --release`) and Go servers (`go build`), and runs [`servers/laravel/setup.sh`](servers/laravel/setup.sh) if Laravel is selected and not yet prepared.
-2. For each run, starts each server in its own process (ports `4101`–`4114`), measures startup to the first 200, verifies the full contract, then for each scenario resets state and runs `oha` warmup + measurement while sampling RSS every 200 ms.
+2. For each run, starts each server in its own process (ports `4101`–`4114`), measures startup to the first `POST /rpc` 200, verifies the full JSON-RPC contract, then for each scenario resets state and runs `oha` warmup + measurement while sampling RSS every 200 ms.
 3. Rotates target/scenario order between runs and writes [`results/latest.md`](results/latest.md) and [`results/latest.json`](results/latest.json).
 
 If PHP/Composer are missing, Laravel is skipped automatically when using the default target list. To run without it explicitly:
@@ -141,6 +145,8 @@ bun bench.mjs --keep-going --no-files
 ```
 
 `--keep-going` records a failed target and continues the rest (partial JSON/Markdown is still written; exit code is 1). `--skip-build` reuses the existing Blood/Gin/Echo binaries and prepared Laravel app. `oha` runs with 2 worker threads by default so it does not consume every core and starve the server under test.
+
+> **Historical snapshot:** The sample results below were generated before the benchmark migrated to the canonical JSON-RPC 2.0 wire (`POST /rpc`), so their scenario labels and contract-check notes still describe the older `GET/POST /rpc/{name}` endpoints and HTTP `404`/`422` errors. The measurements are kept unchanged; [`results/latest.md`](results/latest.md) and [`results/latest.json`](results/latest.json) also predate the migration. Re-run `bun run bench` to regenerate both.
 
 <!-- SAMPLE_RESULTS_START -->
 
@@ -402,20 +408,27 @@ bun run serve:echo
 Ports: blood `4101`, Elysia `4102`, Hono `4103`, Bun.serve `4104`, Elysia 2 RC `4105`, Gin `4106`, h3 `4107`, Echo `4108`, Fastify `4109`, Koa `4110`, Express `4111`, Nest `4112`, Hyper `4113`, Laravel `4114`.
 
 ```sh
-curl --json '{}' http://127.0.0.1:4101/rpc/todos.reset
-curl 'http://127.0.0.1:4101/rpc/todos.list?input=%7B%7D'
-curl 'http://127.0.0.1:4101/rpc/todos.get?input=%7B%22id%22%3A42%7D'
-curl --json '{"title":"buy milk"}' http://127.0.0.1:4101/rpc/todos.add
-curl --json '{"id":41}' http://127.0.0.1:4113/rpc/todos.finish
-curl -N --json '{}' http://127.0.0.1:4101/rpc/todos.watch
+curl --json '{"jsonrpc":"2.0","method":"todos.reset","params":{},"id":1}' http://127.0.0.1:4101/rpc
+curl --json '{"jsonrpc":"2.0","method":"todos.list","params":{},"id":2}' http://127.0.0.1:4101/rpc
+curl --json '{"jsonrpc":"2.0","method":"todos.get","params":{"id":42},"id":3}' http://127.0.0.1:4101/rpc
+curl --json '{"jsonrpc":"2.0","method":"todos.add","params":{"title":"buy milk"},"id":4}' http://127.0.0.1:4101/rpc
+curl --json '{"jsonrpc":"2.0","method":"todos.finish","params":{"id":41},"id":5}' http://127.0.0.1:4113/rpc
+curl -N --json '{"jsonrpc":"2.0","method":"todos.watch","params":{},"id":6}' -H 'Accept: text/event-stream' http://127.0.0.1:4101/rpc
+```
+
+A JSON-RPC error response also has HTTP status `200`, for example:
+
+```sh
+curl --json '{"jsonrpc":"2.0","method":"todos.get","params":{"id":999999},"id":7}' http://127.0.0.1:4101/rpc
+# {"jsonrpc":"2.0","error":{"code":-32004,"message":"no todo 999999","data":{"code":"not_found","message":"no todo 999999"}},"id":7}
 ```
 
 ## Fairness notes
 
 - **Runtime differences are real and intentional:** Bun targets run on Bun 1.4.4 (`bun run`, JIT), Node targets on real Node.js 26, Go targets as native binaries with `GOMAXPROCS=1`, Laravel on Octane + FrankenPHP worker mode, and blood-rpc as a native release binary. Elysia 2 RC is a pre-release (`2.0.0-rc.13`).
-- **Validation differs by framework idiom:** Blood derives `rpc.Type` from type constraints; Elysia/Elysia 2 use TypeBox schemas on `add`/`finish` and manual JSON query parsing; Hyper uses valibot Standard Schema; Gin uses binding validation on `add` and manual JSON checks elsewhere; Hono, h3, Bun.serve, Fastify, Koa, Express, Nest, Echo and Laravel use manual guards. All enforce the same 1..100 title bound and non-negative integer ids on the benchmark payloads (ASCII).
+- **Validation differs by framework idiom:** every target accepts the same JSON-RPC 2.0 `POST /rpc` Request object and returns the same response envelopes and error codes. Blood derives `rpc.Type` from type constraints; Elysia/Elysia 2 use TypeBox schemas on `add`/`finish`; Hyper uses valibot Standard Schema; Gin uses binding validation on `add` and manual JSON checks elsewhere; Hono, h3, Bun.serve, Fastify, Koa, Express, Nest, Echo and Laravel use manual JSON-RPC dispatch/guards. All enforce the same 1..100 title bound and non-negative integer ids on the benchmark payloads (ASCII).
 - **State semantics:** every server keeps the same seeded 100-todo store with 200-item ring overflow and a per-worker in-memory store. Laravel's Octane runs one worker, so its static state stays consistent. The benchmark is a single-process comparison, not multi-worker scaling.
-- **Malformed JSON** handling is not part of the contract checks and may differ in status code or error body; all return JSON for the tested 404/422 cases.
+- **Errors and extension coverage:** `bench.mjs` asserts JSON-RPC error codes `-32602` (invalid params), `-32004` (missing todo) and `-32601` (unknown method) at HTTP `200 application/json`. Parse error (`-32700`), invalid request (`-32600`), notifications (`204 No Content`), batches and string/numeric id echo are covered by [`servers/blood/bench_tests.blood`](servers/blood/bench_tests.blood) and the shared contract; malformed JSON is not part of the per-target oracle checks.
 - **Memory:** peak RSS is sampled every 200 ms for the main server process only; multi-process workers are not summed. Hyper reports post-load RSS summed over workers. Startup is measured to the first 200 response, before contract verification.
 - **Bun JIT vs Hyper AOT:** Hyper's published numbers use AOT-compiled Bun 1.5 binaries; these results use JIT on Bun 1.4.4. Compare within this table, not against Hyper's site numbers.
 - `oha` shares the machine with the servers. Use a dedicated load-generator host for absolute capacity numbers; use this setup for apples-to-apples comparison.

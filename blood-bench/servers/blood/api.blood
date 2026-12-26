@@ -1,4 +1,4 @@
-/// The benchmark contract: a small todo CRUD API shared by every server.
+/// The benchmark contract: a small todo CRUD API shared by every server over JSON-RPC 2.0.
 namespace bench
 
 /// 1 to 100 bytes of text.

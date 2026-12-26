@@ -1,13 +1,18 @@
 // h3 v2 benchmark server. Run with `bun run servers/h3.ts`.
-// Mirrors the Blood RPC CRUD contract so every framework receives the same requests:
-// todos.list / todos.get (GET ?input=<json>) and todos.add / todos.finish /
-// todos.reset (POST JSON). In-memory state is seeded with 100 todos and capped at 200.
-import { EventStream, H3, getQuery, readBody, setResponseStatus } from 'h3'
+// Mirrors the Blood JSON-RPC 2.0 CRUD contract so every framework receives the same requests:
+// POST /rpc with a JSON-RPC Request object. In-memory state is seeded with 100 todos and capped at 200.
+import { EventStream, H3, readBody, setResponseStatus } from 'h3'
 import type { H3Event } from 'h3'
 
 const PORT = 4107
 const SEED_COUNT = 100
 const MAX_TODOS = 200
+
+const PARSE_ERROR = -32700
+const INVALID_REQUEST = -32600
+const METHOD_NOT_FOUND = -32601
+const INVALID_PARAMS = -32602
+const NOT_FOUND = -32004
 
 interface Todo {
 	id: number
@@ -40,112 +45,156 @@ function isId(value: unknown): value is number {
 	return typeof value === 'number' && Number.isInteger(value) && value >= 0
 }
 
-function parseInput(raw: unknown): Record<string, unknown> | null {
-	if (typeof raw !== 'string') return null
-	try {
-		const parsed: unknown = JSON.parse(raw)
-		return isRecord(parsed) ? parsed : null
-	} catch {
-		return null
+function isValidTitle(value: unknown): value is string {
+	return typeof value === 'string' && value.length >= 1 && value.length <= 100
+}
+
+const hasOwn = (value: object, key: string): boolean =>
+	Object.prototype.hasOwnProperty.call(value, key)
+
+function rpcResultBody(id: unknown, result: unknown) {
+	return { jsonrpc: '2.0', result, id }
+}
+
+function rpcErrorBody(id: unknown, code: number, message: string) {
+	return { jsonrpc: '2.0', error: { code, message }, id }
+}
+
+type ParsedRequest = {
+	idPresent: boolean
+	id: unknown
+	method: string
+	params: Record<string, unknown>
+}
+
+function parseRpcRequest(value: unknown): ParsedRequest | null {
+	if (!isRecord(value)) return null
+	if (value.jsonrpc !== '2.0') return null
+	if (typeof value.method !== 'string') return null
+	if (hasOwn(value, 'params') && !isRecord(value.params)) return null
+	if (hasOwn(value, 'id')) {
+		const id = value.id
+		if (id !== null && typeof id !== 'string' && typeof id !== 'number') return null
+	}
+	return {
+		idPresent: hasOwn(value, 'id'),
+		id: value.id,
+		method: value.method,
+		params: hasOwn(value, 'params') ? (value.params as Record<string, unknown>) : {}
 	}
 }
 
-function fail(event: H3Event, status: number, error: string) {
-	setResponseStatus(event, status)
-	return { error }
+type FilterResult = { ok: true; done: boolean | null } | { ok: false }
+
+function parseFilter(params: Record<string, unknown>): FilterResult {
+	const done = params.done
+	if (done === undefined || done === null) return { ok: true, done: null }
+	if (typeof done === 'boolean') return { ok: true, done }
+	return { ok: false }
 }
 
-function ok(event: H3Event, body: unknown) {
+type Outcome =
+	| { ok: true; result: unknown; stream?: undefined }
+	| { ok: true; stream: Todo[]; result?: undefined }
+	| { ok: false; code: number; message: string }
+
+function invalidParams(): Outcome {
+	return { ok: false, code: INVALID_PARAMS, message: 'Invalid params' }
+}
+
+function notFound(): Outcome {
+	return { ok: false, code: NOT_FOUND, message: 'Not found' }
+}
+
+function dispatch(method: string, params: Record<string, unknown>): Outcome {
+	switch (method) {
+		case 'todos.list': {
+			const filter = parseFilter(params)
+			if (!filter.ok) return invalidParams()
+			return {
+				ok: true,
+				result:
+					filter.done === null
+						? todos
+						: todos.filter((todo) => todo.done === filter.done)
+			}
+		}
+		case 'todos.get': {
+			if (!isId(params.id)) return invalidParams()
+			const todo = todos.find((item) => item.id === params.id)
+			if (todo === undefined) return notFound()
+			return { ok: true, result: todo }
+		}
+		case 'todos.add': {
+			if (!isValidTitle(params.title)) return invalidParams()
+			const todo: Todo = { id: nextId, title: params.title, done: false }
+			nextId++
+			if (todos.length < MAX_TODOS) todos.push(todo)
+			else todos[(todo.id - 1) % MAX_TODOS] = todo
+			return { ok: true, result: todo }
+		}
+		case 'todos.finish': {
+			if (!isId(params.id)) return invalidParams()
+			const todo = todos.find((item) => item.id === params.id)
+			if (todo === undefined) return notFound()
+			todo.done = true
+			return { ok: true, result: todo }
+		}
+		case 'todos.reset':
+			return { ok: true, result: reset() }
+		case 'todos.watch': {
+			const filter = parseFilter(params)
+			if (!filter.ok) return invalidParams()
+			const items =
+				filter.done === null ? todos : todos.filter((todo) => todo.done === filter.done)
+			return { ok: true, stream: items }
+		}
+		default:
+			return { ok: false, code: METHOD_NOT_FOUND, message: 'Method not found' }
+	}
+}
+
+function json(event: H3Event, body: unknown) {
 	setResponseStatus(event, 200)
 	return body
 }
 
 const app = new H3()
 
-app.get('/rpc/todos.list', (event) => {
-	const input = parseInput(getQuery(event).input)
-	if (input === null) return fail(event, 422, 'invalid input')
-	const done = input.done
-	if (done === undefined || done === null) return ok(event, todos)
-	if (typeof done === 'boolean') {
-		return ok(
-			event,
-			todos.filter((todo) => todo.done === done)
-		)
-	}
-	return fail(event, 422, 'invalid input')
-})
-
-app.get('/rpc/todos.get', (event) => {
-	const input = parseInput(getQuery(event).input)
-	if (input === null || !isId(input.id)) return fail(event, 422, 'invalid input')
-	const todo = todos.find((item) => item.id === input.id)
-	if (todo === undefined) return fail(event, 404, 'not found')
-	return ok(event, todo)
-})
-
-app.post('/rpc/todos.watch', async (event) => {
+app.post('/rpc', async (event) => {
 	let body: unknown
 	try {
 		body = await readBody(event)
 	} catch {
-		return fail(event, 422, 'invalid input')
+		return json(event, rpcErrorBody(null, PARSE_ERROR, 'Parse error'))
 	}
-	if (!isRecord(body)) return fail(event, 422, 'invalid input')
-	const done = body.done
-	if (done !== undefined && done !== null && typeof done !== 'boolean') {
-		return fail(event, 422, 'invalid input')
-	}
-	const items = typeof done === 'boolean' ? todos.filter((todo) => todo.done === done) : todos
-	setResponseStatus(event, 200)
-	const stream = new EventStream(event)
-	void (async () => {
-		for (const todo of items) {
-			await stream.push({ event: 'item', data: JSON.stringify(todo) })
-		}
-		await stream.close()
-	})()
-	return stream
-})
 
-app.post('/rpc/todos.add', async (event) => {
-	let body: unknown
-	try {
-		body = await readBody(event)
-	} catch {
-		return fail(event, 422, 'invalid input')
+	const parsed = parseRpcRequest(body)
+	if (parsed === null) {
+		return json(event, rpcErrorBody(null, INVALID_REQUEST, 'Invalid Request'))
 	}
-	if (
-		!isRecord(body) ||
-		typeof body.title !== 'string' ||
-		body.title.length < 1 ||
-		body.title.length > 100
-	) {
-		return fail(event, 422, 'invalid input')
-	}
-	const todo: Todo = { id: nextId, title: body.title, done: false }
-	nextId++
-	if (todos.length < MAX_TODOS) todos.push(todo)
-	else todos[(todo.id - 1) % MAX_TODOS] = todo
-	return ok(event, todo)
-})
 
-app.post('/rpc/todos.finish', async (event) => {
-	let body: unknown
-	try {
-		body = await readBody(event)
-	} catch {
-		return fail(event, 422, 'invalid input')
-	}
-	if (!isRecord(body) || !isId(body.id)) return fail(event, 422, 'invalid input')
-	const todo = todos.find((item) => item.id === body.id)
-	if (todo === undefined) return fail(event, 404, 'not found')
-	todo.done = true
-	return ok(event, todo)
-})
+	const outcome = dispatch(parsed.method, parsed.params)
 
-app.post('/rpc/todos.reset', (event) => {
-	return ok(event, reset())
+	if (!parsed.idPresent) {
+		return new Response(null, { status: 204 })
+	}
+
+	if (!outcome.ok) {
+		return json(event, rpcErrorBody(parsed.id, outcome.code, outcome.message))
+	}
+	if (outcome.stream) {
+		setResponseStatus(event, 200)
+		const stream = new EventStream(event)
+		void (async () => {
+			for (const todo of outcome.stream) {
+				await stream.push({ event: 'item', data: JSON.stringify(todo) })
+			}
+			await stream.close()
+		})()
+		return stream
+	}
+	return json(event, rpcResultBody(parsed.id, outcome.result))
 })
 
 Bun.serve({ port: PORT, hostname: '127.0.0.1', fetch: app.fetch })

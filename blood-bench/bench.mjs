@@ -44,47 +44,44 @@ const SEED_TODOS = Array.from({ length: TODOS_SEED_COUNT }, (_, index) => {
 	return { id, title: `todo ${id}`, done: id % 2 === 0 }
 })
 
-const SCENARIOS = {
-	list: {
-		label: 'todos.list — GET /rpc/todos.list (100-todo JSON array)',
-		method: 'GET',
-		path: `/rpc/todos.list?input=${encodeURIComponent('{}')}`,
-		headers: {}
-	},
-	get: {
-		label: 'todos.get — GET /rpc/todos.get (single todo)',
-		method: 'GET',
-		path: `/rpc/todos.get?input=${encodeURIComponent(JSON.stringify({ id: 42 }))}`,
-		headers: {}
-	},
-	add: {
-		label: 'todos.add — POST /rpc/todos.add (create todo)',
+function rpcBody(method, params = {}, id = 1) {
+	return JSON.stringify({ jsonrpc: '2.0', method, params, id })
+}
+
+function rpcInit(method, params = {}, id = 1, headers = JSON_HEADERS) {
+	return {
 		method: 'POST',
-		path: '/rpc/todos.add',
-		headers: JSON_HEADERS,
-		body: JSON.stringify({ title: 'buy milk' })
-	},
-	update: {
-		label: 'todos.finish — POST /rpc/todos.finish (mark todo done)',
-		method: 'POST',
-		path: '/rpc/todos.finish',
-		headers: JSON_HEADERS,
-		body: JSON.stringify({ id: 41 })
-	},
-	stream: {
-		label: 'todos.watch — POST /rpc/todos.watch (100-todo SSE stream)',
-		method: 'POST',
-		path: '/rpc/todos.watch',
-		headers: { ...JSON_HEADERS, accept: 'text/event-stream' },
-		body: JSON.stringify({})
+		path: '/rpc',
+		headers,
+		body: rpcBody(method, params, id),
+		rpcId: id
 	}
 }
 
-const READY_REQUEST = {
-	method: 'GET',
-	path: `/rpc/todos.list?input=${encodeURIComponent('{}')}`,
-	headers: {}
+const SCENARIOS = {
+	list: {
+		label: 'todos.list — POST /rpc JSON-RPC (100-todo JSON array)',
+		...rpcInit('todos.list', {})
+	},
+	get: {
+		label: 'todos.get — POST /rpc JSON-RPC (single todo)',
+		...rpcInit('todos.get', { id: 42 })
+	},
+	add: {
+		label: 'todos.add — POST /rpc JSON-RPC (create todo)',
+		...rpcInit('todos.add', { title: 'buy milk' })
+	},
+	update: {
+		label: 'todos.finish — POST /rpc JSON-RPC (mark todo done)',
+		...rpcInit('todos.finish', { id: 41 })
+	},
+	stream: {
+		label: 'todos.watch — POST /rpc JSON-RPC + SSE (100-todo stream)',
+		...rpcInit('todos.watch', {}, 1, { ...JSON_HEADERS, accept: 'text/event-stream' })
+	}
 }
+
+const READY_REQUEST = rpcInit('todos.list', {})
 
 const TARGETS = {
 	blood: {
@@ -620,16 +617,69 @@ async function requestJson(base, label, init, expectedStatus) {
 	}
 }
 
-async function expectDeep(base, label, init, expected) {
-	const parsed = await requestJson(base, label, init, 200)
-	if (!isDeepStrictEqual(parsed, expected)) {
-		throw new Error(`${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(parsed)}`)
-	}
-	return parsed
+function isJsonObject(value) {
+	return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-async function expectStatus(base, label, init, expectedStatus) {
-	return requestJson(base, label, init, expectedStatus)
+function parseRequestId(init) {
+	if (init.rpcId !== undefined) return init.rpcId
+	if (typeof init.body !== 'string') return undefined
+	try {
+		const parsed = JSON.parse(init.body)
+		if (isJsonObject(parsed) && Object.hasOwn(parsed, 'id')) return parsed.id
+	} catch {
+		// not a JSON-RPC request body
+	}
+	return undefined
+}
+
+function assertRpcEnvelope(parsed, label, init) {
+	if (!isJsonObject(parsed)) {
+		throw new Error(`${label}: expected a JSON-RPC response object, got ${JSON.stringify(parsed)}`)
+	}
+	if (parsed.jsonrpc !== '2.0') {
+		throw new Error(`${label}: expected jsonrpc "2.0", got ${JSON.stringify(parsed.jsonrpc)}: ${JSON.stringify(parsed)}`)
+	}
+	const expectedId = parseRequestId(init)
+	if (expectedId !== undefined) {
+		if (!Object.hasOwn(parsed, 'id') || !isDeepStrictEqual(parsed.id, expectedId)) {
+			throw new Error(`${label}: expected id ${JSON.stringify(expectedId)}, got ${JSON.stringify(parsed.id)}: ${JSON.stringify(parsed)}`)
+		}
+	}
+}
+
+async function expectRpcResult(base, label, init, expected) {
+	const parsed = await requestJson(base, label, init, 200)
+	assertRpcEnvelope(parsed, label, init)
+	if (!Object.hasOwn(parsed, 'result') || Object.hasOwn(parsed, 'error')) {
+		throw new Error(`${label}: expected a JSON-RPC result, got ${JSON.stringify(parsed)}`)
+	}
+	if (!isDeepStrictEqual(parsed.result, expected)) {
+		throw new Error(`${label}: expected result ${JSON.stringify(expected)}, got ${JSON.stringify(parsed.result)}`)
+	}
+	return parsed.result
+}
+
+async function expectRpcError(base, label, init, expectedCode) {
+	const parsed = await requestJson(base, label, init, 200)
+	assertRpcEnvelope(parsed, label, init)
+	if (!Object.hasOwn(parsed, 'error') || Object.hasOwn(parsed, 'result')) {
+		throw new Error(`${label}: expected a JSON-RPC error, got ${JSON.stringify(parsed)}`)
+	}
+	const error = parsed.error
+	if (!isJsonObject(error)) {
+		throw new Error(`${label}: expected a JSON-RPC error object, got ${JSON.stringify(error)}`)
+	}
+	if (!Number.isInteger(error.code)) {
+		throw new Error(`${label}: expected an integer JSON-RPC error code, got ${JSON.stringify(error.code)}`)
+	}
+	if (error.code !== expectedCode) {
+		throw new Error(`${label}: expected JSON-RPC error code ${expectedCode}, got ${error.code}: ${JSON.stringify(parsed)}`)
+	}
+	if (typeof error.message !== 'string' || error.message.length === 0) {
+		throw new Error(`${label}: expected a non-empty JSON-RPC error message, got ${JSON.stringify(error.message)}`)
+	}
+	return error
 }
 
 function parseSseItems(text, label) {
@@ -681,34 +731,15 @@ async function expectSse(base, label, init, expected) {
 	return parsed
 }
 
-const listReq = (input = {}) => ({
-	method: 'GET',
-	path: `/rpc/todos.list?input=${encodeURIComponent(JSON.stringify(input))}`,
-	headers: {}
-})
-const getReq = (id) => ({
-	method: 'GET',
-	path: `/rpc/todos.get?input=${encodeURIComponent(JSON.stringify({ id }))}`,
-	headers: {}
-})
-const postReq = (path, body) => ({
-	method: 'POST',
-	path,
-	headers: JSON_HEADERS,
-	body: JSON.stringify(body)
-})
-const watchReq = (input = {}) => ({
-	method: 'POST',
-	path: '/rpc/todos.watch',
-	headers: { ...JSON_HEADERS, accept: 'text/event-stream' },
-	body: JSON.stringify(input)
-})
+const listReq = (input = {}) => rpcInit('todos.list', input)
+const getReq = (id, requestId = 1) => rpcInit('todos.get', { id }, requestId)
+const watchReq = (input = {}) => rpcInit('todos.watch', input, 1, { ...JSON_HEADERS, accept: 'text/event-stream' })
 
 async function resetState(base, label = 'todos.reset') {
-	const parsed = await expectDeep(
+	const parsed = await expectRpcResult(
 		base,
 		label,
-		{ method: 'POST', path: '/rpc/todos.reset', headers: JSON_HEADERS, body: '{}' },
+		rpcInit('todos.reset', {}),
 		{ count: TODOS_SEED_COUNT }
 	)
 	return parsed
@@ -716,45 +747,46 @@ async function resetState(base, label = 'todos.reset') {
 
 async function verifyContract(base) {
 	await resetState(base)
-	// Reads: list (all + filter), get, 404, 422.
-	await expectDeep(base, 'list all', listReq({}), SEED_TODOS)
-	await expectDeep(base, 'list done=true', listReq({ done: true }), SEED_TODOS.filter((todo) => todo.done))
-	await expectDeep(base, 'list done=false', listReq({ done: false }), SEED_TODOS.filter((todo) => !todo.done))
-	await expectDeep(base, 'get 42', getReq(42), SEED_TODOS[41])
-	await expectDeep(base, 'get 41', getReq(41), SEED_TODOS[40])
-	await expectStatus(base, 'get missing', getReq(999999), 404)
-	await expectStatus(base, 'get invalid id', getReq('x'), 422)
-	await expectStatus(base, 'get missing input', { method: 'GET', path: '/rpc/todos.get', headers: {} }, 422)
-	// Stream: SSE framing, ordering, filter and validation.
+	// Reads: list (all + filter), get, JSON-RPC errors.
+	await expectRpcResult(base, 'list all', listReq({}), SEED_TODOS)
+	await expectRpcResult(base, 'list done=true', listReq({ done: true }), SEED_TODOS.filter((todo) => todo.done))
+	await expectRpcResult(base, 'list done=false', listReq({ done: false }), SEED_TODOS.filter((todo) => !todo.done))
+	await expectRpcResult(base, 'get 42 (string id echo)', getReq(42, 'verify-get-42'), SEED_TODOS[41])
+	await expectRpcResult(base, 'get 41', getReq(41), SEED_TODOS[40])
+	await expectRpcError(base, 'get missing', getReq(999999), -32004)
+	await expectRpcError(base, 'get invalid id', getReq('x'), -32602)
+	await expectRpcError(base, 'get missing id param', rpcInit('todos.get', {}), -32602)
+	await expectRpcError(base, 'unknown method', rpcInit('todos.nope', {}, 99), -32601)
+	// Stream: JSON-RPC POST /rpc SSE framing, ordering, filter and validation.
 	await expectSse(base, 'watch all', watchReq({}), SEED_TODOS)
 	await expectSse(base, 'watch done=true', watchReq({ done: true }), SEED_TODOS.filter((todo) => todo.done))
 	await expectSse(base, 'watch done=false', watchReq({ done: false }), SEED_TODOS.filter((todo) => !todo.done))
-	await expectStatus(base, 'watch invalid done', watchReq({ done: 'yes' }), 422)
+	await expectRpcError(base, 'watch invalid done', watchReq({ done: 'yes' }), -32602)
 	// Writes: add with validation + 100-char boundary.
-	await expectDeep(base, 'add valid', postReq('/rpc/todos.add', { title: 'buy milk' }), {
+	await expectRpcResult(base, 'add valid', rpcInit('todos.add', { title: 'buy milk' }), {
 		id: 101,
 		title: 'buy milk',
 		done: false
 	})
-	await expectStatus(base, 'add empty title', postReq('/rpc/todos.add', { title: '' }), 422)
-	await expectStatus(base, 'add 101-char title', postReq('/rpc/todos.add', { title: 'a'.repeat(101) }), 422)
-	await expectDeep(base, 'add 100-char title', postReq('/rpc/todos.add', { title: 'a'.repeat(100) }), {
+	await expectRpcError(base, 'add empty title', rpcInit('todos.add', { title: '' }), -32602)
+	await expectRpcError(base, 'add 101-char title', rpcInit('todos.add', { title: 'a'.repeat(101) }), -32602)
+	await expectRpcResult(base, 'add 100-char title', rpcInit('todos.add', { title: 'a'.repeat(100) }), {
 		id: 102,
 		title: 'a'.repeat(100),
 		done: false
 	})
 	// Update + missing + invalid.
-	await expectDeep(base, 'finish 41', postReq('/rpc/todos.finish', { id: 41 }), {
+	await expectRpcResult(base, 'finish 41', rpcInit('todos.finish', { id: 41 }), {
 		...SEED_TODOS[40],
 		done: true
 	})
-	await expectStatus(base, 'finish missing', postReq('/rpc/todos.finish', { id: 999999 }), 404)
-	await expectStatus(base, 'finish invalid id', postReq('/rpc/todos.finish', { id: 'x' }), 422)
-	await expectStatus(base, 'finish negative id', postReq('/rpc/todos.finish', { id: -1 }), 422)
+	await expectRpcError(base, 'finish missing', rpcInit('todos.finish', { id: 999999 }), -32004)
+	await expectRpcError(base, 'finish invalid id', rpcInit('todos.finish', { id: 'x' }), -32602)
+	await expectRpcError(base, 'finish negative id', rpcInit('todos.finish', { id: -1 }), -32602)
 	// Reset restores the seed state.
 	await resetState(base, 'todos.reset (restore)')
-	await expectStatus(base, 'added todo cleared after reset', getReq(101), 404)
-	await expectDeep(base, 'finish undone after reset', getReq(41), SEED_TODOS[40])
+	await expectRpcError(base, 'added todo cleared after reset', getReq(101), -32004)
+	await expectRpcResult(base, 'finish undone after reset', getReq(41), SEED_TODOS[40])
 }
 
 function ohaArgs(scenario, url, seconds, opts) {
@@ -1066,7 +1098,7 @@ function renderMarkdown(summary, opts, targetKeys, scenarioKeys) {
 		'- Bun (JIT via `bun run`): Bun.serve, Elysia, Elysia 2 RC, Hono, h3, Hyper (MINIMAL_SECURITY). Node.js: Fastify, Koa, Express, Nest. Native: blood-rpc (Blood `--release`), Gin and Echo (`go build`, GOMAXPROCS=1). PHP: Laravel (Octane + FrankenPHP worker).'
 	)
 	lines.push(
-		'- Contract checks before each run: seeded todo list/get/filter, SSE watch stream (all/filter, event order and framing), add + finish writes, 100-char title boundary, 422 invalid input, 404 missing todo, and reset restore.'
+		'- Contract checks before each run: JSON-RPC 2.0 POST /rpc envelopes and id echo, seeded todo list/get/filter, SSE watch stream (all/filter, event order and framing), add + finish writes, 100-char title boundary, JSON-RPC error codes (-32602 invalid params, -32004 missing todo, -32601 unknown method), and reset restore.'
 	)
 	lines.push('- Load generator `oha` runs on the same machine; treat numbers as comparative, not maximum capacity.')
 	lines.push('')

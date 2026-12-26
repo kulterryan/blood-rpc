@@ -4,144 +4,182 @@ use App\Support\TodoBench;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
-// blood-bench CRUD RPC contract, mounted via bootstrap/app.php with apiPrefix: ''.
-// Stateless HTTP layer: no session, cookie, or CSRF middleware runs on these
-// routes. Todo state is held in TodoBench's static properties, which persist in
+// blood-bench CRUD JSON-RPC 2.0 contract on POST /rpc, mounted via bootstrap/app.php
+// with apiPrefix: ''. Stateless HTTP layer: no session, cookie, or CSRF middleware runs
+// on this route. Todo state is held in TodoBench's static properties, which persist in
 // the long-lived Octane worker process between requests.
-$invalid = static fn () => response()->json(['error' => 'invalid input'], 422);
-$notFound = static fn () => response()->json(['error' => 'not found'], 404);
+$rpcResponse = static fn (mixed $id, mixed $result) => response()->json([
+    'jsonrpc' => '2.0',
+    'result' => $result,
+    'id' => $id,
+], 200);
 
-Route::get('/rpc/todos.list', static function (Request $request) use ($invalid) {
-    $raw = $request->query('input');
+$rpcError = static fn (mixed $id, int $code, string $message) => response()->json([
+    'jsonrpc' => '2.0',
+    'error' => ['code' => $code, 'message' => $message],
+    'id' => $id,
+], 200);
 
-    if ($raw === null) {
-        return response()->json(TodoBench::list(null));
+$parseFilter = static function (object $params): array {
+    if (! property_exists($params, 'done') || $params->done === null) {
+        return ['ok' => true, 'done' => null];
     }
 
-    if (! is_string($raw)) {
-        return $invalid();
+    if (is_bool($params->done)) {
+        return ['ok' => true, 'done' => $params->done];
     }
 
-    if ($raw === '') {
-        return response()->json(TodoBench::list(null));
+    return ['ok' => false];
+};
+
+$parseId = static function (object $params): ?int {
+    if (! property_exists($params, 'id')) {
+        return null;
     }
 
-    $input = json_decode($raw, true);
+    $id = $params->id;
 
-    if ($input === null && json_last_error() !== JSON_ERROR_NONE) {
-        return $invalid();
+    return is_int($id) && $id >= 0 ? $id : null;
+};
+
+$parseTitle = static function (object $params): ?string {
+    if (! property_exists($params, 'title')) {
+        return null;
     }
 
-    // JSON `null` means "no filter".
-    if ($input === null) {
-        return response()->json(TodoBench::list(null));
-    }
-
-    if (! is_array($input)) {
-        return $invalid();
-    }
-
-    $done = $input['done'] ?? null;
-
-    if ($done !== null && ! is_bool($done)) {
-        return $invalid();
-    }
-
-    return response()->json(TodoBench::list($done));
-});
-
-Route::get('/rpc/todos.get', static function (Request $request) use ($invalid, $notFound) {
-    $raw = $request->query('input');
-    $input = is_string($raw) ? json_decode($raw, true) : null;
-
-    if (! is_array($input)) {
-        return $invalid();
-    }
-
-    $id = $input['id'] ?? null;
-
-    if (! is_int($id) || $id < 0) {
-        return $invalid();
-    }
-
-    $todo = TodoBench::get($id);
-
-    if ($todo === null) {
-        return $notFound();
-    }
-
-    return response()->json($todo);
-});
-
-Route::post('/rpc/todos.add', static function (Request $request) use ($invalid) {
-    $input = json_decode($request->getContent(), true);
-
-    if (! is_array($input)) {
-        return $invalid();
-    }
-
-    $title = $input['title'] ?? null;
+    $title = $params->title;
 
     if (! is_string($title) || strlen($title) < 1 || strlen($title) > 100) {
-        return $invalid();
+        return null;
     }
 
-    return response()->json(TodoBench::add($title));
-});
+    return $title;
+};
 
-Route::post('/rpc/todos.finish', static function (Request $request) use ($invalid, $notFound) {
-    $input = json_decode($request->getContent(), true);
-
-    if (! is_array($input)) {
-        return $invalid();
-    }
-
-    $id = $input['id'] ?? null;
-
-    if (! is_int($id) || $id < 0) {
-        return $invalid();
-    }
-
-    $todo = TodoBench::finish($id);
-
-    if ($todo === null) {
-        return $notFound();
-    }
-
-    return response()->json($todo);
-});
-
-Route::post('/rpc/todos.watch', static function (Request $request) use ($invalid) {
-    $input = json_decode($request->getContent(), true);
-
-    if (! is_array($input)) {
-        return $invalid();
-    }
-
-    $done = $input['done'] ?? null;
-
-    if ($done !== null && ! is_bool($done)) {
-        return $invalid();
-    }
-
-    $todos = TodoBench::list($done);
-
-    return response()->stream(static function () use ($todos) {
-        foreach ($todos as $todo) {
-            echo 'event: item'."\n".'data: '.json_encode($todo)."\n\n";
-
-            if (ob_get_level() > 0) {
-                @ob_flush();
+$dispatch = static function (string $method, object $params) use ($parseFilter, $parseId, $parseTitle): array {
+    switch ($method) {
+        case 'todos.list':
+            $filter = $parseFilter($params);
+            if (! $filter['ok']) {
+                return ['ok' => false, 'code' => -32602, 'message' => 'Invalid params'];
             }
 
-            flush();
-        }
-    }, 200, [
-        'Content-Type' => 'text/event-stream; charset=utf-8',
-        'Cache-Control' => 'no-cache',
-    ]);
-});
+            return ['ok' => true, 'result' => TodoBench::list($filter['done'])];
 
-Route::post('/rpc/todos.reset', static function () {
-    return response()->json(TodoBench::reset());
+        case 'todos.get':
+            $id = $parseId($params);
+            if ($id === null) {
+                return ['ok' => false, 'code' => -32602, 'message' => 'Invalid params'];
+            }
+
+            $todo = TodoBench::get($id);
+            if ($todo === null) {
+                return ['ok' => false, 'code' => -32004, 'message' => 'Not found'];
+            }
+
+            return ['ok' => true, 'result' => $todo];
+
+        case 'todos.add':
+            $title = $parseTitle($params);
+            if ($title === null) {
+                return ['ok' => false, 'code' => -32602, 'message' => 'Invalid params'];
+            }
+
+            return ['ok' => true, 'result' => TodoBench::add($title)];
+
+        case 'todos.finish':
+            $id = $parseId($params);
+            if ($id === null) {
+                return ['ok' => false, 'code' => -32602, 'message' => 'Invalid params'];
+            }
+
+            $todo = TodoBench::finish($id);
+            if ($todo === null) {
+                return ['ok' => false, 'code' => -32004, 'message' => 'Not found'];
+            }
+
+            return ['ok' => true, 'result' => $todo];
+
+        case 'todos.reset':
+            return ['ok' => true, 'result' => TodoBench::reset()];
+
+        case 'todos.watch':
+            $filter = $parseFilter($params);
+            if (! $filter['ok']) {
+                return ['ok' => false, 'code' => -32602, 'message' => 'Invalid params'];
+            }
+
+            return ['ok' => true, 'stream' => TodoBench::list($filter['done'])];
+
+        default:
+            return ['ok' => false, 'code' => -32601, 'message' => 'Method not found'];
+    }
+};
+
+Route::post('/rpc', static function (Request $request) use ($dispatch, $rpcResponse, $rpcError) {
+    $root = json_decode($request->getContent(), false);
+
+    if (json_last_error() !== JSON_ERROR_NONE) {
+        return $rpcError(null, -32700, 'Parse error');
+    }
+
+    if (! is_object($root)) {
+        return $rpcError(null, -32600, 'Invalid Request');
+    }
+
+    if (! property_exists($root, 'jsonrpc') || ! is_string($root->jsonrpc) || $root->jsonrpc !== '2.0') {
+        return $rpcError(null, -32600, 'Invalid Request');
+    }
+
+    if (! property_exists($root, 'method') || ! is_string($root->method)) {
+        return $rpcError(null, -32600, 'Invalid Request');
+    }
+
+    $params = new stdClass();
+
+    if (property_exists($root, 'params')) {
+        if (! is_object($root->params)) {
+            return $rpcError(null, -32600, 'Invalid Request');
+        }
+
+        $params = $root->params;
+    }
+
+    $hasId = property_exists($root, 'id');
+    $id = $hasId ? $root->id : null;
+
+    if ($hasId && $id !== null && ! is_string($id) && ! is_int($id) && ! is_float($id)) {
+        return $rpcError(null, -32600, 'Invalid Request');
+    }
+
+    $outcome = $dispatch($root->method, $params);
+
+    if (! $hasId) {
+        return response()->noContent(204);
+    }
+
+    if (! $outcome['ok']) {
+        return $rpcError($id, $outcome['code'], $outcome['message']);
+    }
+
+    if (array_key_exists('stream', $outcome)) {
+        $todos = $outcome['stream'];
+
+        return response()->stream(static function () use ($todos) {
+            foreach ($todos as $todo) {
+                echo 'event: item'."\n".'data: '.json_encode($todo)."\n\n";
+
+                if (ob_get_level() > 0) {
+                    @ob_flush();
+                }
+
+                flush();
+            }
+        }, 200, [
+            'Content-Type' => 'text/event-stream; charset=utf-8',
+            'Cache-Control' => 'no-cache',
+        ]);
+    }
+
+    return $rpcResponse($id, $outcome['result']);
 });

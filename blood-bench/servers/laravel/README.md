@@ -1,7 +1,7 @@
 # Laravel benchmark server (Octane + FrankenPHP, port 4114)
 
 Laravel app served by **Laravel Octane** in **FrankenPHP worker mode** (1
-long-lived worker), implementing the blood-bench CRUD RPC contract on
+long-lived worker), implementing the blood-bench CRUD JSON-RPC 2.0 contract on
 `127.0.0.1:4114`.
 
 ## Contract
@@ -16,17 +16,31 @@ stay stateless: `bootstrap/app.php` mounts only `routes/api.php` with
 - Seed: ids `1..100`, title `todo <id>`, `done = id % 2 === 0`, ascending;
   `nextId=101`.
 - Todo JSON keys: exactly `id`, `title`, `done`.
+- Single endpoint: `POST /rpc` with `Content-Type: application/json` and a
+  JSON-RPC 2.0 Request object `{"jsonrpc":"2.0","method":"<name>","params":{...},"id":<number|string>}`.
+  The response echoes the exact `id` value/type. Requests without `id` are
+  notifications: the method executes and the response is `204` with an empty
+  body.
 
-| Endpoint | Request | Response |
+| Method | Params | Response |
 | --- | --- | --- |
-| `POST /rpc/todos.reset` | any body (`{}`) | `200` `{"count":100}`; state re-seeded, `nextId=101` |
-| `GET /rpc/todos.list?input=...` | JSON `{}` / `{"done":null\|true\|false}`; absent/`null`/empty → all | `200` array of todos; non-bool `done` or malformed JSON → `422` |
-| `GET /rpc/todos.get?input=...` | JSON `{"id":<int >=0>}` | `200` todo; invalid id/JSON → `422`; missing → `404` |
-| `POST /rpc/todos.add` | JSON `{"title":"..."}` (`strlen` 1..100) | `200` created `{id,title,done:false}`; invalid → `422`; appends while `<200`, else overwrites index `(id-1) % 200` |
-| `POST /rpc/todos.finish` | JSON `{"id":<int >=0>}` | `200` updated todo (`done:true`); invalid → `422`; missing → `404` |
-| `POST /rpc/todos.watch` | JSON `{}` / `{"done":null\|true\|false}` | `200` streamed `text/event-stream` with one `event: item` per matching todo; non-bool `done`/bad JSON → `422` |
+| `todos.reset` | `{}` (or omitted) | `200` JSON-RPC result `{"count":100}`; state re-seeded, `nextId=101` |
+| `todos.list` | `{}` / `{"done":null\|true\|false}`; missing/`null` `done` → all | `200` JSON-RPC result: array of todos |
+| `todos.get` | `{"id":<int >=0>}` | `200` JSON-RPC result: todo |
+| `todos.add` | `{"title":"..."}` (`strlen` 1..100) | `200` JSON-RPC result: created `{id,title,done:false}`; appends while `<200`, else overwrites index `(id-1) % 200` |
+| `todos.finish` | `{"id":<int >=0>}` | `200` JSON-RPC result: updated todo (`done:true`) |
+| `todos.watch` | `{}` / `{"done":null\|true\|false}` | `200 text/event-stream` with one raw `event: item` frame per matching todo (frames are not wrapped in a JSON-RPC envelope) |
 
-Errors are JSON: `422` `{"error":"invalid input"}`, `404` `{"error":"not found"}`.
+Success responses are HTTP `200` `application/json`:
+`{"jsonrpc":"2.0","result":<value>,"id":<id>}`.
+
+Error responses are also HTTP `200` `application/json`:
+`{"jsonrpc":"2.0","error":{"code":<integer>,"message":"<string>"},"id":<id| null>}`.
+Codes: `-32700` Parse error (malformed JSON, `id:null`), `-32600` Invalid
+Request (bad request object, `id:null`), `-32601` Method not found, `-32602`
+Invalid params, `-32004` Not found (`get`/`finish` miss). `todos.watch` with
+invalid params returns a `-32602` JSON-RPC error instead of an event stream.
+
 JSON responses use Laravel `response()->json(...)` (`application/json`); `todos.watch` uses `response()->stream(...)` with `text/event-stream`.
 
 ## Files
@@ -107,17 +121,22 @@ laravel: {
 
 ## Verified
 
-Against a running server on `127.0.0.1:4114` (34 assertions, all passing):
+Expected contract behavior on `127.0.0.1:4114` (templates pass `php -l`; run
+`setup.sh` + `start.sh` to exercise these against a live worker):
 
-- reset → `{"count":100}`; list `{}`/absent/`null`/`{"done":null}` → 100;
-  `done:true` → 50; `done:false` → 50; `done:"yes"`/bad JSON → 422.
-- get 42 → `{"id":42,"title":"todo 42","done":true}`; missing → 404 JSON;
-  `-1`/`"abc"`/`1.5`/bad JSON → 422.
+- reset via `POST /rpc` method `todos.reset` → `{"count":100}`; list
+  `{}`/omitted/`{"done":null}` → 100; `done:true` → 50; `done:false` → 50;
+  `done:"yes"` → `-32602`.
+- get 42 → JSON-RPC result `{"id":42,"title":"todo 42","done":true}`; missing →
+  `-32004`; `-1`/`"abc"`/`1.5` → `-32602`.
 - add `buy milk` → id 101, persists to subsequent requests; empty/101-char/
-  non-string/bad JSON → 422; 100-char → 200; reset → add → id 101 again.
-- finish 41 → `done:true`; missing → 404 JSON; invalid → 422.
+  non-string → `-32602`; 100-char → success; reset → add → id 101 again.
+- finish 41 → `done:true`; missing → `-32004`; invalid → `-32602`.
 - Capacity: after 100 adds → 200 todos; add → id 201 overwrites index 0
-  (id 1 gone → get 1 returns 404); state persists across requests and resets.
+  (id 1 gone → get 1 returns `-32004`); state persists across requests and resets.
+- Protocol: malformed JSON → `-32700` with `id:null` and HTTP 200; invalid
+  Request/params envelope → `-32600`; unknown method → `-32601`; notifications
+  (no `id`) → HTTP 204 empty body; string/number `id` echoed exactly.
 
 ## Caveats
 

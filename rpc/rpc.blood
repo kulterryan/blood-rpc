@@ -71,3 +71,10 @@ pub struct Emitter<O> {
 pub fn Emitter.send<O: std.Json>(mut e: Emitter<O>, move item: O) {
     e.frames.push(item_frame(std.json.encode(item)))
 }
+
+/// Ends the stream with a JSON-RPC error event: `event: error` whose data is a JSON-RPC error
+/// Response object. Items sent before it still reach the client; the client raises the error.
+pub fn Emitter.fail<O>(mut e: Emitter<O>, err: Error) {
+    let json = error_response_json("null", fault_from_error(err))
+    e.frames.push("event: error\ndata: $json\n\n")
+}

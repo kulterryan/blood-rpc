@@ -1,7 +1,7 @@
 /// The whole stack, from client to store and back, with no socket.
 namespace todo.todo_tests
 
-priv bundle Stack = { todo.Store.Memory, rpc.Http, rpc.Call.Loopback }
+priv bundle Stack = { todo.Store.Memory, rpc.Http, rpc.Call.Loopback, rpc.Observer.Noop }
 
 fn api() -> rpc.Client { rpc.Client.new("http://local") }
 
@@ -40,5 +40,106 @@ test "a stream sends the matching todos in order" {
         assert open.len() == 2 && open[0].title == "milk" && open[1].title == "eggs"
         let done = api().collect(todo.WATCH, todo.Filter { done: .Some(true) })?
         assert done.len() == 0
+    }
+}
+
+// --- JSON-RPC 2.0 wire tests ---
+
+priv fn body_text(res: http.TestRes) -> str {
+    std.bytes.to_str(res.body.view_of()) ?? ""
+}
+
+priv fn header(res: http.TestRes, name: str) -> Option<str> {
+    for (k, v) in res.headers {
+        if std.text.eq_ignore_ascii_case(k, name) { return .Some(v.clone()) }
+    }
+    .None
+}
+
+priv fn post_rpc(body: str) -> http.TestRes needs { http.Exchange } {
+    http.call_exchange(http.TestReq.post("/rpc").header("Content-Type", "application/json").body_text(body))
+}
+
+test "JSON-RPC success envelopes echo numeric and string ids" {
+    provide { Stack, todo.App.Live("secret") } {
+        let n = post_rpc("{\"jsonrpc\":\"2.0\",\"method\":\"todos.add\",\"params\":{\"title\":\"milk\"},\"id\":1}")
+        assert n.status == 200
+        assert body_text(n) == "{\"jsonrpc\":\"2.0\",\"result\":{\"id\":1,\"title\":\"milk\",\"done\":false},\"id\":1}"
+        let s = post_rpc("{\"jsonrpc\":\"2.0\",\"method\":\"todos.add\",\"params\":{\"title\":\"eggs\"},\"id\":\"abc\"}")
+        assert s.status == 200
+        assert body_text(s) == "{\"jsonrpc\":\"2.0\",\"result\":{\"id\":2,\"title\":\"eggs\",\"done\":false},\"id\":\"abc\"}"
+    }
+}
+
+test "JSON-RPC invalid params answer -32602 with invalid_input data" {
+    provide { Stack, todo.App.Live("secret") } {
+        let bad = post_rpc("{\"jsonrpc\":\"2.0\",\"method\":\"todos.add\",\"params\":{\"title\":\"\"},\"id\":4}")
+        assert bad.status == 200
+        let text = body_text(bad)
+        assert text.starts_with("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":{\"code\":\"invalid_input\",")
+        assert text.contains("`title`") && text.ends_with("},\"id\":4}")
+    }
+}
+
+test "JSON-RPC missing todo answers -32004 with domain data and client raises not_found" {
+    provide { Stack, todo.App.Live("secret") } {
+        let missing = post_rpc("{\"jsonrpc\":\"2.0\",\"method\":\"todos.get\",\"params\":{\"id\":9},\"id\":5}")
+        assert missing.status == 200
+        assert body_text(missing) == "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32004,\"message\":\"no todo 9\",\"data\":{\"code\":\"not_found\",\"message\":\"no todo 9\"}},\"id\":5}"
+        assert (try api().call(todo.GET, todo.ById { id: 9 })).err() == .Some(rpc.not_found("no todo 9"))
+    }
+}
+
+test "JSON-RPC unknown method answers -32601" {
+    provide { Stack, todo.App.Live("secret") } {
+        let a = post_rpc("{\"jsonrpc\":\"2.0\",\"method\":\"todos.nope\",\"id\":7}")
+        assert a.status == 200
+        assert body_text(a) == "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32601,\"message\":\"Method not found\"},\"id\":7}"
+    }
+}
+
+test "JSON-RPC notifications answer 204 and still execute handlers" {
+    provide { Stack, todo.App.Live("secret") } {
+        let f = post_rpc("{\"jsonrpc\":\"2.0\",\"method\":\"todos.add\",\"params\":{\"title\":\"milk\"}}")
+        assert f.status == 204 && body_text(f).is_empty()
+        api().notify(todo.ADD, todo.NewTodo { title: todo.Title("eggs") })?
+        let failed = post_rpc("{\"jsonrpc\":\"2.0\",\"method\":\"todos.finish\",\"params\":{\"id\":99}}")
+        assert failed.status == 204 && body_text(failed).is_empty()
+        let list = post_rpc("{\"jsonrpc\":\"2.0\",\"method\":\"todos.list\",\"params\":{},\"id\":\"n\"}")
+        assert body_text(list) == "{\"jsonrpc\":\"2.0\",\"result\":[{\"id\":1,\"title\":\"milk\",\"done\":false},{\"id\":2,\"title\":\"eggs\",\"done\":false}],\"id\":\"n\"}"
+    }
+}
+
+test "JSON-RPC batches mix notifications, errors and successes" {
+    provide { Stack, todo.App.Live("secret") } {
+        let body = "[{\"jsonrpc\":\"2.0\",\"method\":\"todos.add\",\"params\":{\"title\":\"milk\"}},"
+        body.push("{\"jsonrpc\":\"2.0\",\"method\":\"todos.get\",\"params\":{\"id\":9},\"id\":2},")
+        body.push("{\"jsonrpc\":\"2.0\",\"method\":\"todos.add\",\"params\":{\"title\":\"eggs\"},\"id\":\"a\"},")
+        body.push("{\"jsonrpc\":\"2.0\",\"method\":\"todos.nope\",\"id\":3}]")
+        let a = post_rpc(body)
+        assert a.status == 200
+        assert body_text(a) == "[{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32004,\"message\":\"no todo 9\",\"data\":{\"code\":\"not_found\",\"message\":\"no todo 9\"}},\"id\":2},{\"jsonrpc\":\"2.0\",\"result\":{\"id\":2,\"title\":\"eggs\",\"done\":false},\"id\":\"a\"},{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32601,\"message\":\"Method not found\"},\"id\":3}]"
+        let list = post_rpc("{\"jsonrpc\":\"2.0\",\"method\":\"todos.list\",\"params\":{},\"id\":4}")
+        assert body_text(list).contains("\"title\":\"milk\"") && body_text(list).contains("\"title\":\"eggs\"")
+        let quiet = post_rpc("[{\"jsonrpc\":\"2.0\",\"method\":\"todos.finish\",\"params\":{\"id\":1}},{\"jsonrpc\":\"2.0\",\"method\":\"todos.nope\"}]")
+        assert quiet.status == 204 && body_text(quiet).is_empty()
+    }
+}
+
+test "JSON-RPC stream procedures answer Server-Sent Events" {
+    provide { Stack, todo.App.Live("secret") } {
+        let _ = api().call(todo.ADD, todo.NewTodo { title: todo.Title("milk") })?
+        let _ = api().call(todo.ADD, todo.NewTodo { title: todo.Title("eggs") })?
+        let req = http.TestReq.post("/rpc").header("Content-Type", "application/json")
+            .body_text("{\"jsonrpc\":\"2.0\",\"method\":\"todos.watch\",\"params\":{},\"id\":\"s\"}")
+        let a = http.call_exchange(req)
+        assert a.status == 200
+        assert header(a, "Content-Type") == .Some("text/event-stream; charset=utf-8")
+        assert body_text(a) == "event: item\ndata: {\"id\":1,\"title\":\"milk\",\"done\":false}\n\nevent: item\ndata: {\"id\":2,\"title\":\"eggs\",\"done\":false}\n\n"
+        let bad = post_rpc("{\"jsonrpc\":\"2.0\",\"method\":\"todos.watch\",\"params\":{\"done\":\"nope\"},\"id\":\"bad\"}")
+        assert bad.status == 200
+        let bad_text = body_text(bad)
+        assert bad_text.starts_with("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":{\"code\":\"invalid_input\",")
+        assert bad_text.ends_with("},\"id\":\"bad\"}")
     }
 }

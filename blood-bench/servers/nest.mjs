@@ -1,25 +1,20 @@
 // NestJS (Express adapter) benchmark server. Run with `node servers/nest.mjs`.
-// Implements the shared CRUD RPC benchmark contract.
+// Implements the shared JSON-RPC 2.0 CRUD benchmark contract on POST /rpc.
 // Decorators are applied manually in plain ESM JS, matching Hyper's benchmark style.
 import 'reflect-metadata'
-import {
-	Body,
-	Controller,
-	Get,
-	HttpCode,
-	Module,
-	NotFoundException,
-	Post,
-	Query,
-	Res,
-	UnprocessableEntityException
-} from '@nestjs/common'
+import { Body, Controller, HttpCode, Module, Post, Res } from '@nestjs/common'
 import { NestFactory } from '@nestjs/core'
 import express from 'express'
 
 const PORT = 4112
 const SEED_COUNT = 100
 const MAX_TODOS = 200
+
+const PARSE_ERROR = -32700
+const INVALID_REQUEST = -32600
+const METHOD_NOT_FOUND = -32601
+const INVALID_PARAMS = -32602
+const NOT_FOUND = -32004
 
 function seedTodos() {
 	const todos = []
@@ -50,27 +45,40 @@ function isValidTitle(value) {
 	return typeof value === 'string' && value.length >= 1 && value.length <= 100
 }
 
-function parseInputObject(raw) {
-	if (typeof raw !== 'string') return null
-	try {
-		const parsed = JSON.parse(raw)
-		return isPlainObject(parsed) ? parsed : null
-	} catch {
-		return null
+const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key)
+
+function rpcResultBody(id, result) {
+	return { jsonrpc: '2.0', result, id }
+}
+
+function rpcErrorBody(id, code, message) {
+	return { jsonrpc: '2.0', error: { code, message }, id }
+}
+
+function parseRpcRequest(value) {
+	if (!isPlainObject(value)) return null
+	if (value.jsonrpc !== '2.0') return null
+	if (typeof value.method !== 'string') return null
+	if (hasOwn(value, 'params') && !isPlainObject(value.params)) return null
+	if (hasOwn(value, 'id')) {
+		const id = value.id
+		if (id !== null && typeof id !== 'string' && typeof id !== 'number') return null
+	}
+	return {
+		idPresent: hasOwn(value, 'id'),
+		id: value.id,
+		method: value.method,
+		params: hasOwn(value, 'params') ? value.params : {}
 	}
 }
 
-function listTodos(input) {
-	if (!isPlainObject(input)) return null
-	const done = input.done
-	if (done === null || done === undefined) return todos.map((t) => ({ ...t }))
-	if (typeof done === 'boolean') return todos.filter((t) => t.done === done).map((t) => ({ ...t }))
-	return null
+function listTodos(done) {
+	if (done === null) return todos.map((t) => ({ ...t }))
+	return todos.filter((t) => t.done === done).map((t) => ({ ...t }))
 }
 
-function getTodo(input) {
-	if (!isPlainObject(input) || !isValidId(input.id)) return null
-	const todo = todos.find((t) => t.id === input.id)
+function getTodo(id) {
+	const todo = todos.find((t) => t.id === id)
 	return todo ? { id: todo.id, title: todo.title, done: todo.done } : null
 }
 
@@ -92,101 +100,112 @@ function finishTodo(id) {
 	return { id: todo.id, title: todo.title, done: todo.done }
 }
 
+function parseFilter(params) {
+	const done = params.done
+	if (done === undefined || done === null) return { ok: true, done: null }
+	if (typeof done === 'boolean') return { ok: true, done }
+	return { ok: false }
+}
+
+function invalidParams() {
+	return { ok: false, code: INVALID_PARAMS, message: 'Invalid params' }
+}
+
+function notFound() {
+	return { ok: false, code: NOT_FOUND, message: 'Not found' }
+}
+
+function dispatch(method, params) {
+	switch (method) {
+		case 'todos.list': {
+			const filter = parseFilter(params)
+			if (!filter.ok) return invalidParams()
+			return { ok: true, result: listTodos(filter.done) }
+		}
+		case 'todos.get': {
+			if (!isValidId(params.id)) return invalidParams()
+			const todo = getTodo(params.id)
+			if (todo === null) return notFound()
+			return { ok: true, result: todo }
+		}
+		case 'todos.add': {
+			if (!isValidTitle(params.title)) return invalidParams()
+			return { ok: true, result: addTodo(params.title) }
+		}
+		case 'todos.finish': {
+			if (!isValidId(params.id)) return invalidParams()
+			const todo = finishTodo(params.id)
+			if (todo === null) return notFound()
+			return { ok: true, result: todo }
+		}
+		case 'todos.reset':
+			return { ok: true, result: resetState() }
+		case 'todos.watch': {
+			const filter = parseFilter(params)
+			if (!filter.ok) return invalidParams()
+			return { ok: true, stream: listTodos(filter.done) }
+		}
+		default:
+			return { ok: false, code: METHOD_NOT_FOUND, message: 'Method not found' }
+	}
+}
+
 class AppController {
-	todosList(input) {
-		const parsed = parseInputObject(input)
-		if (!parsed) throw new UnprocessableEntityException({ error: 'invalid input' })
-		const result = listTodos(parsed)
-		if (result === null) throw new UnprocessableEntityException({ error: 'invalid input' })
-		return result
-	}
+	rpc(body, res) {
+		const parsed = parseRpcRequest(body)
+		if (parsed === null) {
+			res.status(200).json(rpcErrorBody(null, INVALID_REQUEST, 'Invalid Request'))
+			return
+		}
 
-	todosGet(input) {
-		const parsed = parseInputObject(input)
-		if (!parsed || !isValidId(parsed.id)) {
-			throw new UnprocessableEntityException({ error: 'invalid input' })
-		}
-		const todo = getTodo(parsed)
-		if (todo === null) throw new NotFoundException({ error: 'not found' })
-		return todo
-	}
+		const outcome = dispatch(parsed.method, parsed.params)
 
-	todosAdd(body) {
-		if (!isPlainObject(body) || !isValidTitle(body.title)) {
-			throw new UnprocessableEntityException({ error: 'invalid input' })
+		if (!parsed.idPresent) {
+			res.status(204).end()
+			return
 		}
-		return addTodo(body.title)
-	}
 
-	todosFinish(body) {
-		if (!isPlainObject(body) || !isValidId(body.id)) {
-			throw new UnprocessableEntityException({ error: 'invalid input' })
+		if (!outcome.ok) {
+			res.status(200).json(rpcErrorBody(parsed.id, outcome.code, outcome.message))
+			return
 		}
-		const todo = finishTodo(body.id)
-		if (todo === null) throw new NotFoundException({ error: 'not found' })
-		return todo
-	}
-
-	todosWatch(body, res) {
-		if (!isPlainObject(body)) {
-			throw new UnprocessableEntityException({ error: 'invalid input' })
+		if (outcome.stream) {
+			res.status(200)
+			res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+			res.setHeader('Cache-Control', 'no-cache')
+			for (const todo of outcome.stream) {
+				res.write(`event: item\ndata: ${JSON.stringify(todo)}\n\n`)
+			}
+			res.end()
+			return
 		}
-		const done = body.done
-		if (done !== undefined && done !== null && typeof done !== 'boolean') {
-			throw new UnprocessableEntityException({ error: 'invalid input' })
-		}
-		const items = typeof done === 'boolean' ? todos.filter((todo) => todo.done === done) : todos
-		res.status(200)
-		res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
-		res.setHeader('Cache-Control', 'no-cache')
-		for (const todo of items) {
-			res.write(`event: item\ndata: ${JSON.stringify(todo)}\n\n`)
-		}
-		res.end()
-	}
-
-	todosReset() {
-		return resetState()
+		res.status(200).json(rpcResultBody(parsed.id, outcome.result))
 	}
 }
 
 const proto = AppController.prototype
 Controller()(AppController)
 
-Get('rpc/todos.list')(proto, 'todosList', Object.getOwnPropertyDescriptor(proto, 'todosList'))
-Query('input')(proto, 'todosList', 0)
-
-Get('rpc/todos.get')(proto, 'todosGet', Object.getOwnPropertyDescriptor(proto, 'todosGet'))
-Query('input')(proto, 'todosGet', 0)
-
-Post('rpc/todos.add')(proto, 'todosAdd', Object.getOwnPropertyDescriptor(proto, 'todosAdd'))
-HttpCode(200)(proto, 'todosAdd', Object.getOwnPropertyDescriptor(proto, 'todosAdd'))
-Body()(proto, 'todosAdd', 0)
-
-Post('rpc/todos.finish')(proto, 'todosFinish', Object.getOwnPropertyDescriptor(proto, 'todosFinish'))
-HttpCode(200)(proto, 'todosFinish', Object.getOwnPropertyDescriptor(proto, 'todosFinish'))
-Body()(proto, 'todosFinish', 0)
-
-Post('rpc/todos.watch')(proto, 'todosWatch', Object.getOwnPropertyDescriptor(proto, 'todosWatch'))
-HttpCode(200)(proto, 'todosWatch', Object.getOwnPropertyDescriptor(proto, 'todosWatch'))
-Body()(proto, 'todosWatch', 0)
-Res()(proto, 'todosWatch', 1)
-
-Post('rpc/todos.reset')(proto, 'todosReset', Object.getOwnPropertyDescriptor(proto, 'todosReset'))
-HttpCode(200)(proto, 'todosReset', Object.getOwnPropertyDescriptor(proto, 'todosReset'))
+Post('rpc')(proto, 'rpc', Object.getOwnPropertyDescriptor(proto, 'rpc'))
+HttpCode(200)(proto, 'rpc', Object.getOwnPropertyDescriptor(proto, 'rpc'))
+Body()(proto, 'rpc', 0)
+Res()(proto, 'rpc', 1)
 
 class AppModule {}
 Module({ controllers: [AppController] })(AppModule)
 
 // Disable Nest's built-in body parser so we can register our own JSON parser with an
-// error handler that turns malformed JSON into the contract's 422 JSON response,
-// instead of Nest's default 400 Bad Request.
+// error handler that turns malformed JSON into the contract's JSON-RPC Parse error.
 const app = await NestFactory.create(AppModule, { logger: false, bodyParser: false })
 
-app.use(express.json())
+app.use(express.json({ strict: false }))
 app.use((err, _req, res, next) => {
-	if (err && (err.type === 'entity.parse.failed' || err.status === 400 || err.statusCode === 400)) {
-		res.status(422).json({ error: 'invalid input' })
+	if (
+		err &&
+		(err.type === 'entity.parse.failed' ||
+			(err instanceof SyntaxError && err.status === 400))
+	) {
+		res.status(200).json(rpcErrorBody(null, PARSE_ERROR, 'Parse error'))
 		return
 	}
 	next(err)

@@ -1,9 +1,10 @@
 /// The API as an OpenAPI 3.1 document.
 namespace rpc
 
-/// An OpenAPI document for `endpoints`: `POST /rpc/{name}` per procedure, and every named type
-/// under `components.schemas`. Two different types with one name get a number (`Todo`, `Todo2`).
-/// A bearer token is optional on every call.
+/// An OpenAPI document for `endpoints`: the canonical JSON-RPC 2.0 `POST /rpc` endpoint, the
+/// native `POST /rpc/{name}` per procedure, and every named type under `components.schemas`.
+/// Two different types with one name get a number (`Todo`, `Todo2`). A bearer token is optional
+/// on every call.
 pub fn openapi(endpoints: Vec<Endpoint>, title: str) -> str {
     let types = Types {}
     for e in endpoints {
@@ -12,8 +13,9 @@ pub fn openapi(endpoints: Vec<Endpoint>, title: str) -> str {
     }
     let out = "{\"openapi\":\"3.1.0\",\"info\":{\"title\":${quote(title)},\"version\":\"1.0.0\"},"
     out.push("\"servers\":[{\"url\":\"/\"}],\"security\":[{},{\"bearer\":[]}],\"paths\":{")
+    out.push(jsonrpc_path())
     for i in 0..endpoints.len() {
-        if i > 0 { out.push(",") }
+        out.push(",")
         out.push(path_item(types, endpoints[i]))
     }
     out.push("},\"components\":{\"schemas\":{")
@@ -61,7 +63,7 @@ priv fn Types.add(mut t: Types, s: Schema, name: str) -> bool {
     let base = identifier(name)
     let unique = base.clone()
     let n: u64 = 2
-    while t.names.contains(unique) || unique == "RpcError" {
+    while t.names.contains(unique) || unique == "RpcError" || unique == "JsonRpcError" || unique == "JsonRpcErrorData" || unique == "JsonRpcRequest" || unique == "JsonRpcResponse" {
         unique = "${base}${n}"
         n += 1
     }
@@ -90,6 +92,16 @@ priv fn Types.name_of(t: Types, s: Schema) -> str {
         if t.schemas[i] == s { return t.names[i].clone() }
     }
     "Unknown"
+}
+
+/// The canonical JSON-RPC 2.0 endpoint: one Request object or a batch Array.
+priv fn jsonrpc_path() -> str {
+    let out = "\"/rpc\":{\"post\":{\"operationId\":\"jsonrpc\",\"tags\":[\"jsonrpc\"],\"summary\":\"JSON-RPC 2.0 endpoint\","
+    out.push("\"description\":\"Send one JSON-RPC 2.0 Request object, or an Array of them for a batch. Requests without an id are notifications and answer 204. A stream procedure answers text/event-stream with event: item frames; a failure after items starts is an event: error frame whose data is a JSON-RPC error Response.\",")
+    out.push("\"requestBody\":{\"required\":true,\"content\":{\"application/json\":{\"schema\":{\"oneOf\":[{\"$$ref\":\"#/components/schemas/JsonRpcRequest\"},{\"type\":\"array\",\"items\":{\"$$ref\":\"#/components/schemas/JsonRpcRequest\"}}]}}}},")
+    out.push("\"responses\":{\"200\":{\"description\":\"A JSON-RPC Response object, an array of them for a batch, or Server-Sent Events for a stream procedure.\",\"content\":{\"application/json\":{\"schema\":{\"oneOf\":[{\"$$ref\":\"#/components/schemas/JsonRpcResponse\"},{\"type\":\"array\",\"items\":{\"$$ref\":\"#/components/schemas/JsonRpcResponse\"}}]}},\"text/event-stream\":{\"schema\":{\"type\":\"string\"}}}},")
+    out.push("\"204\":{\"description\":\"Notification or all-notification batch: no content.\"},\"default\":{\"$$ref\":\"#/components/responses/Error\"}}}}")
+    out
 }
 
 priv fn path_item(types: Types, e: Endpoint) -> str {
@@ -185,6 +197,10 @@ priv fn error_schema() -> str {
     }
     let out = "\"RpcError\":{\"type\":\"object\",\"required\":[\"error\"],\"properties\":{\"error\":{\"type\":\"object\","
     out.push("\"required\":[\"code\",\"message\"],\"properties\":{\"code\":{\"type\":\"string\",\"enum\":[${std.text.join(codes, ",")}]},")
-    out.push("\"message\":{\"type\":\"string\"}}}}}")
+    out.push("\"message\":{\"type\":\"string\"},\"rpc_code\":{\"type\":\"integer\"},\"data\":{}}}}},")
+    out.push("\"JsonRpcErrorData\":{\"type\":\"object\",\"required\":[\"code\",\"message\"],\"properties\":{\"code\":{\"type\":\"string\",\"enum\":[${std.text.join(codes, ",")}]},\"message\":{\"type\":\"string\"},\"rpc_code\":{\"type\":\"integer\"},\"data\":{}}},")
+    out.push("\"JsonRpcError\":{\"type\":\"object\",\"required\":[\"code\",\"message\"],\"properties\":{\"code\":{\"type\":\"integer\"},\"message\":{\"type\":\"string\"},\"data\":{\"$$ref\":\"#/components/schemas/JsonRpcErrorData\"}}},")
+    out.push("\"JsonRpcRequest\":{\"type\":\"object\",\"required\":[\"jsonrpc\",\"method\"],\"properties\":{\"jsonrpc\":{\"type\":\"string\",\"const\":\"2.0\"},\"method\":{\"type\":\"string\"},\"params\":{\"anyOf\":[{\"type\":\"object\"},{\"type\":\"array\"}]},\"id\":{\"anyOf\":[{\"type\":\"string\"},{\"type\":\"number\"},{\"type\":\"null\"}]}}},")
+    out.push("\"JsonRpcResponse\":{\"type\":\"object\",\"required\":[\"jsonrpc\",\"id\"],\"properties\":{\"jsonrpc\":{\"type\":\"string\",\"const\":\"2.0\"},\"result\":{},\"error\":{\"$$ref\":\"#/components/schemas/JsonRpcError\"},\"id\":{\"anyOf\":[{\"type\":\"string\"},{\"type\":\"number\"},{\"type\":\"null\"}]}}}")
     out
 }
