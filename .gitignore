@@ -2,5 +2,6 @@
 *.o
 /dist/
 .DS_Store
-/node_modules/
+node_modules/
+blood-bench/.build/
 /.cloudflare/

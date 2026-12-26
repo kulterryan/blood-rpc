@@ -1,0 +1,29 @@
+{
+	admin off
+	auto_https off
+	persist_config off
+	frankenphp {
+		num_threads 2
+		php_ini memory_limit 512M
+		php_ini opcache.enable 1
+		php_ini opcache.validate_timestamps 0
+		php_ini opcache.jit tracing
+		php_ini opcache.jit_buffer_size 128M
+		php_ini opcache.memory_consumption 256
+		php_ini opcache.interned_strings_buffer 32
+		worker {
+			file "{$APP_PUBLIC_PATH}/frankenphp-worker.php"
+			num 1
+		}
+	}
+}
+
+http://127.0.0.1:{$PORT:4114} {
+	route {
+		root * "{$APP_PUBLIC_PATH}"
+		php_server {
+			index frankenphp-worker.php
+			try_files {path} frankenphp-worker.php
+		}
+	}
+}

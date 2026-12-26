@@ -1,6 +1,6 @@
 Workspace {
     toolchain: "0.0.23"
-    members: ["rpc", "examples/*", "apps/*"]
+    members: ["rpc", "examples/*", "apps/*", "blood-bench/servers/blood"]
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }
         Grant { via: ["http", "tls"], caps: [.Fs] }

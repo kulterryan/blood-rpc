@@ -1,0 +1,22 @@
+/// Blood RPC benchmark server: a small todo CRUD API on port 4101.
+namespace bench
+
+pub const PORT: u16 = 4101
+
+pub layer App.Bench: rpc.App needs { Store } {
+    fn routes(mut r: rpc.Router, req: http.Request) fails { rpc.Error } {
+        r.on(LIST) { input => Store.list(input.done) }?
+        r.on(GET) { input => Store.get(input.id) ?? fail no_todo(input.id) }?
+        r.on(ADD) { input => Store.add(input.title) }?
+        r.on(FINISH) { input => Store.finish(input.id) ?? fail no_todo(input.id) }?
+        r.on(RESET) { _ => Count { count: Store.reset() } }?
+    }
+}
+
+fn no_todo(id: u64) -> rpc.Error { rpc.not_found("no todo $id") }
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, Store.Memory, App.Bench, rpc.Http } {
+        rpc.serve(PORT)?
+    }
+}
