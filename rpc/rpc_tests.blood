@@ -18,6 +18,9 @@ const GREET: rpc.Proc<Hello, Greeting> = rpc.query("greet", "Says hello.")
 const RESET: rpc.Proc<rpc.Empty, rpc.Empty> = rpc.mutation("admin.reset")
 const TICKS: rpc.StreamProc<Count, Tick> = rpc.stream("ticks", "Counts up.")
 const FAIL_STREAM: rpc.StreamProc<rpc.Empty, Tick> = rpc.stream("fail_stream")
+const PARTIAL_STREAM: rpc.StreamProc<rpc.Empty, Tick> = rpc.stream("partial_stream")
+const BOOM: rpc.Proc<rpc.Empty, rpc.Empty> = rpc.query("boom")
+const CUSTOM: rpc.Proc<rpc.Empty, rpc.Empty> = rpc.query("custom")
 const RESERVED: rpc.Proc<rpc.Empty, rpc.Empty> = rpc.query("rpc.echo")
 
 priv service Visits {
@@ -41,10 +44,17 @@ priv layer Visits.App: rpc.App needs { Visits } {
             for i in 0..input.n { out.send(Tick { n: i }) }
         }?
         r.stream(FAIL_STREAM) { move _input, _out => fail rpc.conflict("stopped early") }?
+        r.stream(PARTIAL_STREAM) { move _input, out =>
+            out.send(Tick { n: 0 })
+            out.fail(rpc.not_found("stopped after one").with_detail("server-side detail"))
+        }?
+        r.on(BOOM) { _ => fail rpc.internal_cause("database exploded") }?
+        r.on(CUSTOM) { _ => fail rpc.app_error(1234, "teapot").with_data(std.json.Value.from_u64(42)) }?
     }
 }
 
-priv bundle Test = { Visits.Fixed, Visits.App, rpc.Http, rpc.Call.Loopback }
+priv bundle Test = { Visits.Fixed, Visits.App, rpc.Http, rpc.Call.Loopback, rpc.Observer.Noop }
+priv bundle Logged = { Visits.Fixed, Visits.App, rpc.Http, rpc.Call.Loopback, std.sys.Stdio.Capture, rpc.Observer.Stderr }
 
 const JSON: str = "Content-Type: application/json"
 
@@ -177,6 +187,17 @@ test "notifications execute without a response" {
     }
 }
 
+test "notify rejects an HTTP-level rejection instead of swallowing it" {
+    provide { Test } {
+        let api = rpc.Client.new("http://local").with_header("Content-Type", "text/plain")
+        let r = try api.notify(RESET, rpc.Empty {})
+        match r {
+            .Err(e) => assert e.code == .BadRequest,
+            .Ok(_) => assert false,
+        }
+    }
+}
+
 test "a JSON-RPC batch answers every non-notification, errors included" {
     provide { Test } {
         let body = "[{\"jsonrpc\":\"2.0\",\"method\":\"greet\",\"params\":{\"name\":\"ada\"},\"id\":\"1\"},"
@@ -204,6 +225,99 @@ test "a JSON-RPC batch answers every non-notification, errors included" {
     }
 }
 
+
+test "a server error keeps detail server-side and reaches the observer, even for notifications" {
+    provide { Logged } {
+        let a = post_rpc("{\"jsonrpc\":\"2.0\",\"method\":\"boom\",\"id\":1}")
+        let text = body_text(a)
+        assert a.status == 200
+        assert text == "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":{\"code\":\"internal\",\"message\":\"Internal error\"}},\"id\":1}"
+        assert !text.contains("database exploded")
+        let log = std.sys.Stdio.Capture.stderr_text()?
+        assert log.contains("rpc error") && log.contains("detail: database exploded") && log.contains("-32603")
+
+        std.sys.Stdio.Capture.clear_stderr()
+        let n = post_rpc("{\"jsonrpc\":\"2.0\",\"method\":\"boom\"}")
+        assert n.status == 204 && body_text(n).is_empty()
+        let nlog = std.sys.Stdio.Capture.stderr_text()?
+        assert nlog.contains("rpc notification") && nlog.contains("detail: database exploded")
+    }
+}
+
+test "application-defined error codes and data round-trip through the client" {
+    provide { Test } {
+        let a = post_rpc("{\"jsonrpc\":\"2.0\",\"method\":\"custom\",\"id\":9}")
+        assert body_text(a) == "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":1234,\"message\":\"teapot\",\"data\":{\"code\":\"internal\",\"message\":\"teapot\",\"rpc_code\":1234,\"data\":42}},\"id\":9}"
+        let api = rpc.Client.new("http://local")
+        let r = try api.call(CUSTOM, rpc.Empty {})
+        match r.err() {
+            .Some(e) => {
+                assert e.rpc_code == .Some(1234) && e.message == "teapot"
+                assert e.data is .Some(v) && v == std.json.Value.from_u64(42)
+            },
+            .None => assert false,
+        }
+    }
+}
+
+test "a stream can end with a JSON-RPC error event after some items" {
+    provide { Test } {
+        let api = rpc.Client.new("http://local")
+        let r = try api.collect(PARTIAL_STREAM, rpc.Empty {})
+        assert r.err() == .Some(rpc.not_found("stopped after one"))
+        let req = http.TestReq.post("/rpc").header("Content-Type", "application/json")
+            .body_text("{\"jsonrpc\":\"2.0\",\"method\":\"partial_stream\",\"params\":{},\"id\":1}")
+        let a = http.call_exchange(req)
+        let text = body_text(a)
+        assert text.starts_with("event: item\ndata: {\"n\":0}\n\nevent: error\ndata: {\"jsonrpc\":\"2.0\",\"error\":")
+        assert text.contains("\"code\":-32004") && !text.contains("server-side detail")
+    }
+}
+
+test "a client batch sends mixed calls and maps results back in order" {
+    provide { Test } {
+        let api = rpc.Client.new("http://local")
+        let results = api.batch([
+            rpc.batch_call(GREET, Hello { name: Name("ada") }),
+            rpc.batch_notify(RESET, rpc.Empty {}),
+            rpc.batch_call(GREET, Hello { name: Name("nobody") }),
+            rpc.batch_call(RESET, rpc.Empty {}),
+        ])?
+        assert results.len() == 3
+        assert results[0].index == 0u64 && results[0].ok()
+        assert results[0].result<Greeting>()? == Greeting { text: "hi ada", visits: 7 }
+        assert results[1].index == 2u64 && !results[1].ok()
+        assert results[1].err() == .Some(rpc.not_found("no visitor named nobody"))
+        assert results[2].index == 3u64 && !results[2].ok()
+        match results[2].err() {
+            .Some(e) => assert e.code == .Unauthorized,
+            .None => assert false,
+        }
+        let quiet = api.batch([rpc.batch_notify(RESET, rpc.Empty {})])?
+        assert quiet.len() == 0
+        let none = api.batch([])?
+        assert none.len() == 0
+    }
+}
+
+test "a batch over the limit answers a server error instead of Invalid Request" {
+    provide { Test } {
+        let body = "["
+        for i in 0u64..101u64 {
+            if i > 0u64 { body.push(",") }
+            body.push("{\"jsonrpc\":\"2.0\",\"method\":\"greet\",\"params\":{\"name\":\"ada\"},\"id\":")
+            body.push(std.text.show(i + 1u64))
+            body.push("}")
+        }
+        body.push("]")
+        let a = post_rpc(body)
+        assert a.status == 200
+        let text = body_text(a)
+        assert text.starts_with("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Batch too large\"")
+        assert text.ends_with("\"id\":null}")
+    }
+}
+
 priv layer Reserved.App: rpc.App {
     fn routes(mut r: rpc.Router, req: http.Request) fails { rpc.Error } {
         r.on(RESERVED) { _ => rpc.Empty {} }?
@@ -211,7 +325,7 @@ priv layer Reserved.App: rpc.App {
 }
 
 test "the reserved rpc. prefix cannot name a procedure" {
-    provide { Reserved.App, rpc.Http } {
+    provide { Reserved.App, rpc.Http, rpc.Observer.Noop } {
         assert (try http.compile_exchange()) is .Err(_)
     }
 }
@@ -219,7 +333,7 @@ test "the reserved rpc. prefix cannot name a procedure" {
 test "the contract lists every procedure without running a handler or a guard" {
     provide { Test } {
         let c = rpc.contract()?
-        assert c.len() == 4
+        assert c.len() == 7
         assert c[0].name == "greet" && c[0].kind == .Query && c[0].doc == "Says hello."
         assert c[0].output == Greeting.schema()
         assert c[1].kind == .Mutation
@@ -236,13 +350,13 @@ priv layer Twice.App: rpc.App {
 }
 
 test "two procedures with one name stop the server from starting" {
-    provide { Twice.App, rpc.Http } {
+    provide { Twice.App, rpc.Http, rpc.Observer.Noop } {
         assert (try http.compile_exchange()) is .Err(_)
     }
 }
 
 test "cross-origin calls are allowed for listed origins only" {
-    provide { Visits.Fixed, Visits.App, rpc.Http.Cors(["https://ok.example"]) } {
+    provide { Visits.Fixed, Visits.App, rpc.Http.Cors(["https://ok.example"]), rpc.Observer.Noop } {
         let url = "/rpc/greet?input=%7B%22name%22%3A%22ada%22%7D"
         let ok = http.call_exchange(http.TestReq.get(url).header("Origin", "https://ok.example"))
         assert header(ok, "Access-Control-Allow-Origin") == .Some("https://ok.example")

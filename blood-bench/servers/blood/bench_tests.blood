@@ -2,7 +2,7 @@
 /// without opening a socket.
 namespace bench.bench_tests
 
-priv bundle Stack = { bench.Store.Memory, bench.App.Bench, rpc.Http }
+priv bundle Stack = { bench.Store.Memory, bench.App.Bench, rpc.Http, rpc.Observer.Noop }
 
 priv fn text(res: http.TestRes) -> str {
     std.bytes.to_str(res.body.view_of()) ?? ""

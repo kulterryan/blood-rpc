@@ -49,20 +49,28 @@ pub const METHOD_NOT_FOUND: i64 = -32601
 pub const INVALID_PARAMS: i64 = -32602
 pub const INTERNAL_ERROR: i64 = -32603
 
+/// Implementation-defined server-error codes used for [[Code]] variants.
+pub const UNAUTHORIZED_ERROR: i64 = -32001
+pub const FORBIDDEN_ERROR: i64 = -32003
+pub const NOT_FOUND_ERROR: i64 = -32004
+pub const CONFLICT_ERROR: i64 = -32009
+pub const TOO_MANY_REQUESTS_ERROR: i64 = -32029
+pub const UNAVAILABLE_ERROR: i64 = -32053
+
 /// The JSON-RPC error code for `code`. Standard codes are used where they fit; server errors
 /// share the implementation-defined range `-32000..-32099`. The original [[Error]] travels in
 /// `error.data`, so clients recover the exact domain code and message.
 pub fn Code.rpc_code(code: Code) -> i64 {
     match code {
         .BadRequest => INVALID_REQUEST,
-        .Unauthorized => -32001,
-        .Forbidden => -32003,
-        .NotFound => -32004,
-        .Conflict => -32009,
+        .Unauthorized => UNAUTHORIZED_ERROR,
+        .Forbidden => FORBIDDEN_ERROR,
+        .NotFound => NOT_FOUND_ERROR,
+        .Conflict => CONFLICT_ERROR,
         .InvalidInput => INVALID_PARAMS,
-        .TooManyRequests => -32029,
+        .TooManyRequests => TOO_MANY_REQUESTS_ERROR,
         .Internal => INTERNAL_ERROR,
-        .Unavailable => -32053,
+        .Unavailable => UNAVAILABLE_ERROR,
     }
 }
 
@@ -74,38 +82,76 @@ pub fn Code.from_rpc_code(code: i64) -> Code {
         .InvalidInput
     } else if code == INTERNAL_ERROR {
         .Internal
-    } else if code == -32001 {
+    } else if code == UNAUTHORIZED_ERROR {
         .Unauthorized
-    } else if code == -32003 {
+    } else if code == FORBIDDEN_ERROR {
         .Forbidden
-    } else if code == -32004 || code == METHOD_NOT_FOUND {
+    } else if code == NOT_FOUND_ERROR || code == METHOD_NOT_FOUND {
         .NotFound
-    } else if code == -32009 {
+    } else if code == CONFLICT_ERROR {
         .Conflict
-    } else if code == -32029 {
+    } else if code == TOO_MANY_REQUESTS_ERROR {
         .TooManyRequests
-    } else if code == -32053 {
+    } else if code == UNAVAILABLE_ERROR {
         .Unavailable
     } else {
         .Internal
     }
 }
 
-/// Why a call failed. `message` is sent to the client, so keep secrets out of it.
-@derive(Eq, std.Json)
+/// Why a call failed. `message` is sent to the client, so keep secrets out of it. Use
+/// [[Error.with_detail]] or [[internal_cause]] for server-side detail that never reaches the wire.
+@derive(Eq)
 pub struct Error {
     pub code: Code,
     pub message: str,
+    /// Optional application-defined JSON-RPC error code. When absent, [[Code.rpc_code]] is used.
+    pub rpc_code: Option<i64> = .None,
+    /// Optional structured application data, sent inside `error.data` after `code` and `message`.
+    pub data: Option<std.json.Value> = .None,
+    /// Server-side detail only. Never serialized to clients; delivered to [[Observer]].
+    pub detail: Option<str> = .None,
 }
 
 impl Show for Error {
     fn show(e: Self, mut s: str) { s.push(e.message) }
 }
 
-/// The JSON body of a failed call: `{"error": {"code": "not_found", "message": ".."}}`.
+/// The domain part serialized into JSON-RPC `error.data`. It deliberately has no `detail` field.
 @derive(std.Json)
-priv struct Failure {
-    priv error: Error,
+priv struct ErrorWire {
+    priv code: Code,
+    priv message: str,
+    @std.Json(omit_empty) priv rpc_code: Option<i64> = .None,
+    @std.Json(omit_empty) priv data: Option<std.json.Value> = .None,
+}
+
+priv fn wire_error_json(e: Error) -> str {
+    std.json.encode(ErrorWire {
+        code: e.code,
+        message: e.message.clone(),
+        rpc_code: e.rpc_code,
+        data: e.data.clone(),
+    })
+}
+
+priv fn error_from_wire_json(text: str) -> Option<Error> {
+    let wire = try { std.json.decode<ErrorWire>(text)? } catch { std.json.Bad { .. } => return .None }
+    .Some(Error {
+        code: wire.code,
+        message: wire.message,
+        rpc_code: wire.rpc_code,
+        data: wire.data,
+        detail: .None,
+    })
+}
+
+/// The legacy failure body used by native convenience endpoints: `{"error": {...}}`.
+pub fn failure_json(e: Error) -> str {
+    let out = "{\"error\":"
+    out.push(wire_error_json(e))
+    out.push("}")
+    out
 }
 
 pub fn bad_request(message: str) -> Error { Error { code: .BadRequest, message: message.clone() } }
@@ -117,3 +163,99 @@ pub fn invalid_input(message: str) -> Error { Error { code: .InvalidInput, messa
 pub fn too_many_requests(message: str) -> Error { Error { code: .TooManyRequests, message: message.clone() } }
 pub fn internal_error(message: str) -> Error { Error { code: .Internal, message: message.clone() } }
 pub fn unavailable(message: str) -> Error { Error { code: .Unavailable, message: message.clone() } }
+
+/// An internal error whose client-facing message is always `"Internal error"` and whose detail is
+/// kept server-side for [[Observer]] only.
+pub fn internal_cause(detail: str) -> Error {
+    Error { code: .Internal, message: "Internal error", detail: .Some(detail.clone()) }
+}
+
+/// An application-defined JSON-RPC error with a custom integer code. `code` stays `.Internal` only
+/// so generic clients still have a domain category; the wire carries `rpc_code`.
+pub fn app_error(rpc_code: i64, message: str) -> Error {
+    Error { code: .Internal, message: message.clone(), rpc_code: .Some(rpc_code) }
+}
+
+/// Replaces the JSON-RPC integer code sent on the wire.
+pub fn Error.with_rpc_code(move e: Error, rpc_code: i64) -> Error {
+    let Error { code, message, rpc_code: _, data, detail } = move e
+    Error { code, message, rpc_code: .Some(rpc_code), data, detail }
+}
+
+/// Attaches structured application data; it is sent in `error.data` as `"data"`.
+pub fn Error.with_data(move e: Error, move data: std.json.Value) -> Error {
+    let Error { code, message, rpc_code, data: _, detail } = move e
+    Error { code, message, rpc_code, data: .Some(move data), detail }
+}
+
+/// Attaches server-side detail. It is never sent to the client; observers see it on [[ErrorEvent]].
+pub fn Error.with_detail(move e: Error, detail: str) -> Error {
+    let Error { code, message, rpc_code, data, detail: _ } = move e
+    Error { code, message, rpc_code, data, detail: .Some(detail.clone()) }
+}
+
+/// One JSON-RPC error ready to serialize and observe. Protocol faults have no domain error.
+priv struct Fault {
+    priv code: i64,
+    priv message: str,
+    priv data: Option<str> = .None,
+    priv domain: Option<Code> = .None,
+    priv detail: Option<str> = .None,
+}
+
+priv fn fault(code: i64, message: str) -> Fault {
+    Fault { code, message: message.clone() }
+}
+
+priv fn fault_with_detail(code: i64, message: str, detail: str) -> Fault {
+    Fault { code, message: message.clone(), detail: .Some(detail.clone()) }
+}
+
+priv fn fault_from_error(e: Error) -> Fault {
+    let code = match e.rpc_code {
+        .Some(custom) => custom,
+        .None => e.code.rpc_code(),
+    }
+    let message = if e.rpc_code is .Some(_) {
+        e.message.clone()
+    } else {
+        match e.code {
+            .BadRequest => "Invalid Request",
+            .InvalidInput => "Invalid params",
+            .Internal => "Internal error",
+            _ => e.message.clone(),
+        }
+    }
+    Fault {
+        code,
+        message,
+        data: .Some(wire_error_json(e)),
+        domain: .Some(e.code),
+        detail: e.detail.clone(),
+    }
+}
+
+priv fn error_object_json(e: Fault) -> str {
+    let out = "{\"code\":"
+    out.push(std.text.show(e.code))
+    out.push(",\"message\":")
+    out.push(std.json.encode(e.message.clone()))
+    match e.data {
+        .Some(data) => {
+            out.push(",\"data\":")
+            out.push(data)
+        },
+        .None => {},
+    }
+    out.push("}")
+    out
+}
+
+priv fn error_response_json(id: str, e: Fault) -> str {
+    let out = "{\"jsonrpc\":\"2.0\",\"error\":"
+    out.push(error_object_json(e))
+    out.push(",\"id\":")
+    out.push(id)
+    out.push("}")
+    out
+}

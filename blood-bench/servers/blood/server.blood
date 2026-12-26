@@ -19,7 +19,7 @@ pub layer App.Bench: rpc.App needs { Store } {
 fn no_todo(id: u64) -> rpc.Error { rpc.not_found("no todo $id") }
 
 pub fn main() fails { std.sys.IoError, http.RouteConflict } {
-    provide { std.sys.Host, Store.Memory, App.Bench, rpc.Http } {
+    provide { std.sys.Host, Store.Memory, App.Bench, rpc.Http, rpc.Observer.Stderr } {
         rpc.serve(PORT)?
     }
 }

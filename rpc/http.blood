@@ -36,13 +36,6 @@ priv struct RpcRequest {
     priv params: Option<str>,
 }
 
-/// A JSON-RPC error body, optionally carrying the domain [[Error]] in `data`.
-priv struct Fault {
-    priv code: i64,
-    priv message: str,
-    priv data: Option<str> = .None,
-}
-
 priv enum BodyRead {
     Text(str),
     WrongType,
@@ -76,7 +69,7 @@ priv fn open_streams() -> std.sync.Mutex<Map<u64, OpenStream>> {
 }
 
 /// The [[App]] as an `http.Exchange`, with no cross-origin access.
-pub layer rpc.Http: http.Exchange needs { App } {
+pub layer rpc.Http: http.Exchange needs { App, Observer } {
     let streams: std.sync.Mutex<Map<u64, OpenStream>> = open_streams()
     let next_stream: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(1u64)
 
@@ -98,7 +91,7 @@ pub layer rpc.Http: http.Exchange needs { App } {
 
 /// [[rpc.Http]] for browsers on other origins: `rpc.Http.Cors(["https://app.example.com"])`, or
 /// `["*"]` for a public API.
-pub layer rpc.Http.Cors(move origins: Vec<str>): http.Exchange needs { App } {
+pub layer rpc.Http.Cors(move origins: Vec<str>): http.Exchange needs { App, Observer } {
     let cors: http.CorsConfig = cors_config(move origins)
     let streams: std.sync.Mutex<Map<u64, OpenStream>> = open_streams()
     let next_stream: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(1u64)
@@ -234,7 +227,7 @@ priv fn handle_rpc(
     streams: view std.sync.Mutex<Map<u64, OpenStream>>,
     key: u64,
     plan: Option<CorsPlan>,
-) -> http.Outcome needs { App } {
+) -> http.Outcome needs { App, Observer } {
     if http.unmatched_response(req) is .Some(answer) {
         return http.Outcome.Reply(apply_plan(answer.into_json_error(), plan))
     }
@@ -248,7 +241,10 @@ priv fn handle_rpc(
             _ => answer_single(meta, req, streams, key, plan)?,
         }
     } catch {
-        e => http.Outcome.Reply(apply_plan(http.Response.json(e.code.status(), Failure { error: e }), plan)),
+        e => {
+            observe_fault(.Native, "", false, fault_from_error(e.clone()))
+            http.Outcome.Reply(apply_plan(http.Response.text(e.code.status(), failure_json(e)).with_content_type("application/json"), plan))
+        },
     }
 }
 
@@ -322,38 +318,6 @@ priv fn close_stream(streams: view std.sync.Mutex<Map<u64, OpenStream>>, meta: h
             }
         }
     })
-}
-
-priv fn fault(code: i64, message: str) -> Fault {
-    Fault { code, message: message.clone() }
-}
-
-priv fn fault_from_error(e: Error) -> Fault {
-    let message = match e.code {
-        .BadRequest => "Invalid Request",
-        .InvalidInput => "Invalid params",
-        .Internal => "Internal error",
-        _ => e.message.clone(),
-    }
-    Fault { code: e.code.rpc_code(), message, data: .Some(std.json.encode(e.clone())) }
-}
-
-priv fn error_json(id: str, e: Fault) -> str {
-    let out = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":"
-    out.push(std.text.show(e.code))
-    out.push(",\"message\":")
-    out.push(std.json.encode(e.message.clone()))
-    match e.data {
-        .Some(data) => {
-            out.push(",\"data\":")
-            out.push(data)
-        },
-        .None => {},
-    }
-    out.push("},\"id\":")
-    out.push(id)
-    out.push("}")
-    out
 }
 
 priv fn result_json(id: str, result: str) -> str {
@@ -446,20 +410,26 @@ priv fn answer_rpc(
     streams: view std.sync.Mutex<Map<u64, OpenStream>>,
     key: u64,
     plan: Option<CorsPlan>,
-) -> http.Outcome needs { App } {
+) -> http.Outcome needs { App, Observer } {
     let text = match read_rpc_body(req) {
         .Text(t) => t,
         .WrongType => {
-            let json = error_json("null", fault(INVALID_REQUEST, "Invalid Request"))
+            let e = fault_with_detail(INVALID_REQUEST, "Invalid Request", "Content-Type must be application/json")
+            observe_fault(.Protocol, "", false, e)
+            let json = error_response_json("null", e)
             return http.Outcome.Reply(apply_plan(http.Response.text(400, json).with_content_type("application/json"), plan))
         },
         .BadUtf8 => {
-            let json = error_json("null", fault(PARSE_ERROR, "Parse error"))
+            let e = fault_with_detail(PARSE_ERROR, "Parse error", "request body is not valid UTF-8")
+            observe_fault(.Protocol, "", false, e)
+            let json = error_response_json("null", e)
             return rpc_reply(move json, plan)
         },
     }
     let root = try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => {
-        let json = error_json("null", fault(PARSE_ERROR, "Parse error"))
+        let e = fault_with_detail(PARSE_ERROR, "Parse error", "request body is not valid JSON")
+        observe_fault(.Protocol, "", false, e)
+        let json = error_response_json("null", e)
         return rpc_reply(move json, plan)
     } }
     if root.is_array() {
@@ -476,11 +446,12 @@ priv fn answer_rpc_single(
     key: u64,
     plan: Option<CorsPlan>,
     root: std.json.Value,
-) -> http.Outcome needs { App } {
+) -> http.Outcome needs { App, Observer } {
     let call = match parse_rpc_request(root) {
         .Ok(c) => c,
         .Err(e) => {
-            let json = error_json("null", e)
+            observe_fault(.Protocol, "", false, e)
+            let json = error_response_json("null", e)
             return rpc_reply(move json, plan)
         },
     }
@@ -493,8 +464,9 @@ priv fn answer_rpc_single(
         .None => {
             // A notification still runs the procedure, but its result and failures are discarded.
             match try call_serve(req, method, input) {
+                .Ok(Answer.Missing) => observe_fault(.Call, method, true, fault(METHOD_NOT_FOUND, "Method not found")),
                 .Ok(_) => {},
-                .Err(_) => {},
+                .Err(e) => observe_fault(.Call, method, true, fault_from_error(e)),
             }
             rpc_no_content(plan)
         },
@@ -506,12 +478,16 @@ priv fn answer_rpc_single(
                     rpc_reply(move json, plan)
                 },
                 .Ok(Answer.Missing) => {
-                    let json = error_json(id, fault(METHOD_NOT_FOUND, "Method not found"))
+                    let e = fault(METHOD_NOT_FOUND, "Method not found")
+                    observe_fault(.Call, method, false, e)
+                    let json = error_response_json(id, e)
                     rpc_reply(move json, plan)
                 },
                 .Ok(Answer.Stream(frames)) => stream_outcome(meta, streams, key, plan, move frames),
                 .Err(e) => {
-                    let json = error_json(id, fault_from_error(e))
+                    let f = fault_from_error(e)
+                    observe_fault(.Call, method, false, f)
+                    let json = error_response_json(id, f)
                     rpc_reply(move json, plan)
                 },
             }
@@ -520,10 +496,13 @@ priv fn answer_rpc_single(
 }
 
 /// One batch element's Response, or `.None` for a notification.
-priv fn batch_item(req: http.Request, element: std.json.Value) -> Option<str> needs { App } {
+priv fn batch_item(req: http.Request, element: std.json.Value) -> Option<str> needs { App, Observer } {
     let call = match parse_rpc_request(element) {
         .Ok(c) => c,
-        .Err(e) => return .Some(error_json("null", e)),
+        .Err(e) => {
+            observe_fault(.Protocol, "", false, e)
+            return .Some(error_response_json("null", e))
+        },
     }
     let RpcRequest { id: maybe_id, method, params } = call
     let is_notification = maybe_id is .None
@@ -542,16 +521,22 @@ priv fn batch_item(req: http.Request, element: std.json.Value) -> Option<str> ne
             .Some(result_json(id_text, result))
         },
         .Ok(Answer.Missing) => {
+            let f = fault(METHOD_NOT_FOUND, "Method not found")
+            observe_fault(.Call, method, is_notification, f)
             if is_notification { return .None }
-            .Some(error_json(id_text, fault(METHOD_NOT_FOUND, "Method not found")))
+            .Some(error_response_json(id_text, f))
         },
         .Ok(Answer.Stream(_)) => {
+            let f = fault(INVALID_REQUEST, "Invalid Request")
+            observe_fault(.Call, method, is_notification, f)
             if is_notification { return .None }
-            .Some(error_json(id_text, fault(INVALID_REQUEST, "Invalid Request")))
+            .Some(error_response_json(id_text, f))
         },
         .Err(e) => {
+            let f = fault_from_error(e)
+            observe_fault(.Call, method, is_notification, f)
             if is_notification { return .None }
-            .Some(error_json(id_text, fault_from_error(e)))
+            .Some(error_response_json(id_text, f))
         },
     }
 }
@@ -560,10 +545,18 @@ priv fn answer_rpc_batch(
     req: http.Request,
     plan: Option<CorsPlan>,
     root: std.json.Value,
-) -> http.Outcome needs { App } {
+) -> http.Outcome needs { App, Observer } {
     let count = root.len()
-    if count == 0 || count > MAX_BATCH {
-        let json = error_json("null", fault(INVALID_REQUEST, "Invalid Request"))
+    if count == 0 {
+        let e = fault(INVALID_REQUEST, "Invalid Request")
+        observe_fault(.Protocol, "", false, e)
+        let json = error_response_json("null", e)
+        return rpc_reply(move json, plan)
+    }
+    if count > MAX_BATCH {
+        let e = fault_with_detail(-32000, "Batch too large", "a batch holds at most $MAX_BATCH calls")
+        observe_fault(.Protocol, "", false, e)
+        let json = error_response_json("null", e)
         return rpc_reply(move json, plan)
     }
     let out = "["

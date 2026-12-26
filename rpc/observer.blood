@@ -1,0 +1,67 @@
+/// Observing server-side failures: every JSON-RPC protocol error, handler failure, and suppressed
+/// notification failure can be reported to an [[Observer]] layer.
+namespace rpc
+
+/// Which part of the server saw the failure.
+@derive(Copy, Eq, Show)
+pub enum Source {
+    /// Parsing or validating the JSON-RPC envelope.
+    Protocol,
+    /// Running the procedure (handler, guard, validation, or missing method).
+    Call,
+    /// A native `/rpc/{name}` convenience endpoint.
+    Native,
+}
+
+/// One failure seen by the server. `detail` is server-only text from [[Error.with_detail]] /
+/// [[internal_cause]] and is never sent to clients.
+@derive(Eq)
+pub struct ErrorEvent {
+    pub source: Source,
+    pub method: str,
+    pub code: i64,
+    pub message: str,
+    pub notification: bool = false,
+    pub domain: Option<Code> = .None,
+    pub detail: Option<str> = .None,
+}
+
+/// Receives server-side error events. Provide [[Observer.Noop]] to silence them,
+/// [[Observer.Stderr]] to log them to standard error, or a custom layer to collect/metrics them.
+pub service Observer {
+    fn on_error(event: ErrorEvent)
+}
+
+/// Reports one [[Fault]] with its source and method context.
+priv fn observe_fault(source: Source, method: str, notification: bool, e: Fault) needs { Observer } {
+    Observer.on_error(ErrorEvent {
+        source,
+        method: method.clone(),
+        code: e.code,
+        message: e.message.clone(),
+        notification,
+        domain: e.domain,
+        detail: e.detail.clone(),
+    })
+}
+
+/// Ignores every error event.
+pub layer Observer.Noop: Observer {
+    fn on_error(_event: ErrorEvent) {}
+}
+
+/// Logs every error event to standard error as one line.
+pub layer Observer.Stderr: Observer needs { std.sys.Stdio } {
+    fn on_error(event: ErrorEvent) {
+        let mode = if event.notification { "notification" } else { "error" }
+        let line = "rpc $mode [${event.code}] ${event.method}: ${event.message}"
+        let with_domain = match event.domain {
+            .Some(domain) => "${line} (domain: ${std.text.show(domain)})",
+            .None => line.clone(),
+        }
+        match event.detail {
+            .Some(detail) => std.sys.Stdio.eprintln("${with_domain} | detail: ${detail}"),
+            .None => std.sys.Stdio.eprintln(with_domain),
+        }
+    }
+}

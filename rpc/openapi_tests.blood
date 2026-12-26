@@ -155,8 +155,23 @@ test "quotes, backslashes, newlines and unicode in docs, titles and names surviv
     assert prop == std.json.encode("${nasty}\n\nRule: `self != \"\"`")
 }
 
-test "no procedures is still a document" {
+test "no procedures is still a document with the canonical JSON-RPC endpoint" {
     let doc = rpc.openapi([], "Empty")
-    assert pick(doc, ["paths"]) == "{}"
+    assert pick(doc, ["paths", "/rpc", "post", "operationId"]) == "\"jsonrpc\""
     assert pick(doc, ["components", "schemas", "RpcError", "type"]) == "\"object\""
+}
+
+test "the canonical JSON-RPC schemas describe envelopes, batches, notifications and integer errors" {
+    let doc = rpc.openapi([ep("add", "", Todo.schema(), Event.schema())], "T")
+    let post = ["paths", "/rpc", "post"]
+    let req = ["requestBody", "content", "application/json", "schema", "oneOf"]
+    assert pick(doc, at(post, ["tags", "#0"])) == "\"jsonrpc\""
+    assert pick(doc, at(post, at(req, ["#0"])) ) == "{\"$$ref\":\"#/components/schemas/JsonRpcRequest\"}"
+    assert pick(doc, at(post, at(req, ["#1", "type"])) ) == "\"array\""
+    assert pick(doc, at(post, ["responses", "204", "description"])) == "\"Notification or all-notification batch: no content.\""
+    assert pick(doc, ["components", "schemas", "JsonRpcRequest", "properties", "jsonrpc", "const"]) == "\"2.0\""
+    assert pick(doc, ["components", "schemas", "JsonRpcResponse", "properties", "error", "$$ref"]) == "\"#/components/schemas/JsonRpcError\""
+    assert pick(doc, ["components", "schemas", "JsonRpcError", "properties", "code", "type"]) == "\"integer\""
+    assert pick(doc, ["components", "schemas", "JsonRpcErrorData", "properties", "code", "enum", "#0"]) == "\"bad_request\""
+    assert pick(doc, ["components", "schemas", "JsonRpcErrorData", "properties", "code", "enum", "#8"]) == "\"unavailable\""
 }

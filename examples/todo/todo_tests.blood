@@ -1,7 +1,7 @@
 /// The whole stack, from client to store and back, with no socket.
 namespace todo.todo_tests
 
-priv bundle Stack = { todo.Store.Memory, rpc.Http, rpc.Call.Loopback }
+priv bundle Stack = { todo.Store.Memory, rpc.Http, rpc.Call.Loopback, rpc.Observer.Noop }
 
 fn api() -> rpc.Client { rpc.Client.new("http://local") }
 
