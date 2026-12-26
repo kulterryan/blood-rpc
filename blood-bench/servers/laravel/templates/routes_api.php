@@ -111,6 +111,37 @@ Route::post('/rpc/todos.finish', static function (Request $request) use ($invali
     return response()->json($todo);
 });
 
+Route::post('/rpc/todos.watch', static function (Request $request) use ($invalid) {
+    $input = json_decode($request->getContent(), true);
+
+    if (! is_array($input)) {
+        return $invalid();
+    }
+
+    $done = $input['done'] ?? null;
+
+    if ($done !== null && ! is_bool($done)) {
+        return $invalid();
+    }
+
+    $todos = TodoBench::list($done);
+
+    return response()->stream(static function () use ($todos) {
+        foreach ($todos as $todo) {
+            echo 'event: item'."\n".'data: '.json_encode($todo)."\n\n";
+
+            if (ob_get_level() > 0) {
+                @ob_flush();
+            }
+
+            flush();
+        }
+    }, 200, [
+        'Content-Type' => 'text/event-stream; charset=utf-8',
+        'Cache-Control' => 'no-cache',
+    ]);
+});
+
 Route::post('/rpc/todos.reset', static function () {
     return response()->json(TodoBench::reset());
 });

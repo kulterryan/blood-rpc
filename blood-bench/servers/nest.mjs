@@ -11,6 +11,7 @@ import {
 	NotFoundException,
 	Post,
 	Query,
+	Res,
 	UnprocessableEntityException
 } from '@nestjs/common'
 import { NestFactory } from '@nestjs/core'
@@ -126,6 +127,24 @@ class AppController {
 		return todo
 	}
 
+	todosWatch(body, res) {
+		if (!isPlainObject(body)) {
+			throw new UnprocessableEntityException({ error: 'invalid input' })
+		}
+		const done = body.done
+		if (done !== undefined && done !== null && typeof done !== 'boolean') {
+			throw new UnprocessableEntityException({ error: 'invalid input' })
+		}
+		const items = typeof done === 'boolean' ? todos.filter((todo) => todo.done === done) : todos
+		res.status(200)
+		res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+		res.setHeader('Cache-Control', 'no-cache')
+		for (const todo of items) {
+			res.write(`event: item\ndata: ${JSON.stringify(todo)}\n\n`)
+		}
+		res.end()
+	}
+
 	todosReset() {
 		return resetState()
 	}
@@ -147,6 +166,11 @@ Body()(proto, 'todosAdd', 0)
 Post('rpc/todos.finish')(proto, 'todosFinish', Object.getOwnPropertyDescriptor(proto, 'todosFinish'))
 HttpCode(200)(proto, 'todosFinish', Object.getOwnPropertyDescriptor(proto, 'todosFinish'))
 Body()(proto, 'todosFinish', 0)
+
+Post('rpc/todos.watch')(proto, 'todosWatch', Object.getOwnPropertyDescriptor(proto, 'todosWatch'))
+HttpCode(200)(proto, 'todosWatch', Object.getOwnPropertyDescriptor(proto, 'todosWatch'))
+Body()(proto, 'todosWatch', 0)
+Res()(proto, 'todosWatch', 1)
 
 Post('rpc/todos.reset')(proto, 'todosReset', Object.getOwnPropertyDescriptor(proto, 'todosReset'))
 HttpCode(200)(proto, 'todosReset', Object.getOwnPropertyDescriptor(proto, 'todosReset'))

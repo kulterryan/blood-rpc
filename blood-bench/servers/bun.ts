@@ -49,6 +49,25 @@ function json(value: unknown, status = 200): Response {
 	return Response.json(value, { status })
 }
 
+function sseResponse(items: Todo[]): Response {
+	const encoder = new TextEncoder()
+	const stream = new ReadableStream<Uint8Array>({
+		start(controller) {
+			for (const todo of items) {
+				controller.enqueue(encoder.encode(`event: item\ndata: ${JSON.stringify(todo)}\n\n`))
+			}
+			controller.close()
+		}
+	})
+	return new Response(stream, {
+		status: 200,
+		headers: {
+			'content-type': 'text/event-stream; charset=utf-8',
+			'cache-control': 'no-cache'
+		}
+	})
+}
+
 Bun.serve({
 	port: PORT,
 	hostname: '127.0.0.1',
@@ -71,6 +90,24 @@ Bun.serve({
 			const todo = todos.find((item) => item.id === input.id)
 			if (!todo) return json({ error: 'not found' }, 404)
 			return json(todo)
+		}
+
+		if (req.method === 'POST' && url.pathname === '/rpc/todos.watch') {
+			let body: unknown
+			try {
+				body = await req.json()
+			} catch {
+				return json({ error: 'invalid input' }, 422)
+			}
+			if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+				return json({ error: 'invalid input' }, 422)
+			}
+			const done = (body as Record<string, unknown>).done
+			if (done !== undefined && done !== null && typeof done !== 'boolean') {
+				return json({ error: 'invalid input' }, 422)
+			}
+			const items = typeof done === 'boolean' ? todos.filter((todo) => todo.done === done) : todos
+			return sseResponse(items)
 		}
 
 		if (req.method === 'POST' && url.pathname === '/rpc/todos.add') {

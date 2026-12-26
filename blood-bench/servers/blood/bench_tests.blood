@@ -28,6 +28,14 @@ test "the todos CRUD contract answers reads, writes and errors" {
         let fin = post("/rpc/todos.finish", "{\"id\":41}")
         assert fin.status == 200 && text(fin) == "{\"id\":41,\"title\":\"todo 41\",\"done\":true}"
 
+        let _before_watch = post("/rpc/todos.reset", "{}")
+        let watch = post("/rpc/todos.watch", "{}")
+        assert watch.status == 200
+        let streamed = text(watch)
+        assert streamed.starts_with("event: item\ndata: {\"id\":1,")
+        assert streamed.ends_with("event: item\ndata: {\"id\":100,\"title\":\"todo 100\",\"done\":true}\n\n")
+        assert post("/rpc/todos.watch", "{\"done\":\"yes\"}").status == 422
+
         assert http.call_exchange(http.TestReq.get("/rpc/todos.get?input=%7B%22id%22%3A999999%7D")).status == 404
         assert post("/rpc/todos.add", "{\"title\":\"\"}").status == 422
     }

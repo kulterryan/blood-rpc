@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"sync"
@@ -171,6 +172,28 @@ func main() {
 			return notFound(c)
 		}
 		return c.JSON(http.StatusOK, todo)
+	})
+
+	e.POST("/rpc/todos.watch", func(c echo.Context) error {
+		var req struct {
+			Done *bool `json:"done"`
+		}
+		if err := json.NewDecoder(c.Request().Body).Decode(&req); err != nil {
+			return invalidInput(c)
+		}
+		res := c.Response()
+		res.Header().Set(echo.HeaderContentType, "text/event-stream; charset=utf-8")
+		res.Header().Set("Cache-Control", "no-cache")
+		res.WriteHeader(http.StatusOK)
+		for _, todo := range s.list(req.Done) {
+			data, err := json.Marshal(todo)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(res, "event: item\ndata: %s\n\n", data)
+			res.Flush()
+		}
+		return nil
 	})
 
 	e.POST("/rpc/todos.add", func(c echo.Context) error {

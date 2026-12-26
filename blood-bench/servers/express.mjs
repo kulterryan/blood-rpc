@@ -105,6 +105,21 @@ app.get('/rpc/todos.get', (req, res) => {
 	return res.json(todo)
 })
 
+app.post('/rpc/todos.watch', express.json(), (req, res) => {
+	const body = req.body
+	if (!isPlainObject(body)) return badInput(res)
+	const done = body.done
+	if (done !== undefined && done !== null && typeof done !== 'boolean') return badInput(res)
+	const items = typeof done === 'boolean' ? todos.filter((todo) => todo.done === done) : todos
+	res.status(200)
+	res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+	res.setHeader('Cache-Control', 'no-cache')
+	for (const todo of items) {
+		res.write(`event: item\ndata: ${JSON.stringify(todo)}\n\n`)
+	}
+	res.end()
+})
+
 app.post('/rpc/todos.add', express.json(), (req, res) => {
 	const body = req.body
 	if (!isPlainObject(body) || !isValidTitle(body.title)) return badInput(res)

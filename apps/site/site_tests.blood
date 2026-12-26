@@ -22,6 +22,8 @@ test "the site builds from the README as it is" {
         assert home.contains("One const, a stream of answers")
         assert home.contains("r.<span class=\"function\">stream</span>(TICKS)")
         assert home.contains("data: {<span class=\"string\">\"n\"</span>:<span class=\"number\">0</span>}")
+        assert home.contains("<code>todos.watch</code> streams 100 todos over SSE")
+        assert home.contains("v0.1.2")
         let guide = site.guide(layout, std.sys.Fs.read_text("apps/site/templates/guide.html")?, readme)?
         assert guide.contains("<h2 id=\"install\">")
         assert guide.contains("<li><a href=\"#install\">Install</a></li>")

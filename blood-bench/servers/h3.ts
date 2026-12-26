@@ -2,7 +2,7 @@
 // Mirrors the Blood RPC CRUD contract so every framework receives the same requests:
 // todos.list / todos.get (GET ?input=<json>) and todos.add / todos.finish /
 // todos.reset (POST JSON). In-memory state is seeded with 100 todos and capped at 200.
-import { H3, getQuery, readBody, setResponseStatus } from 'h3'
+import { EventStream, H3, getQuery, readBody, setResponseStatus } from 'h3'
 import type { H3Event } from 'h3'
 
 const PORT = 4107
@@ -82,6 +82,30 @@ app.get('/rpc/todos.get', (event) => {
 	const todo = todos.find((item) => item.id === input.id)
 	if (todo === undefined) return fail(event, 404, 'not found')
 	return ok(event, todo)
+})
+
+app.post('/rpc/todos.watch', async (event) => {
+	let body: unknown
+	try {
+		body = await readBody(event)
+	} catch {
+		return fail(event, 422, 'invalid input')
+	}
+	if (!isRecord(body)) return fail(event, 422, 'invalid input')
+	const done = body.done
+	if (done !== undefined && done !== null && typeof done !== 'boolean') {
+		return fail(event, 422, 'invalid input')
+	}
+	const items = typeof done === 'boolean' ? todos.filter((todo) => todo.done === done) : todos
+	setResponseStatus(event, 200)
+	const stream = new EventStream(event)
+	void (async () => {
+		for (const todo of items) {
+			await stream.push({ event: 'item', data: JSON.stringify(todo) })
+		}
+		await stream.close()
+	})()
+	return stream
 })
 
 app.post('/rpc/todos.add', async (event) => {

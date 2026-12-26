@@ -1,5 +1,5 @@
 // Elysia 1.4 benchmark server for the todo CRUD RPC contract. Run with `bun run servers/elysia.ts`.
-import { Elysia, t } from 'elysia'
+import { Elysia, sse, t } from 'elysia'
 
 const PORT = 4102
 const SEED_COUNT = 100
@@ -50,6 +50,18 @@ function errorResponse(status: number, message: string): Response {
 	})
 }
 
+function parseWatchBody(body: unknown): { done: boolean | null } | null {
+	if (body === null || typeof body !== 'object' || Array.isArray(body)) return null
+	const done = (body as Record<string, unknown>).done
+	if (done === undefined || done === null) return { done: null }
+	if (typeof done === 'boolean') return { done }
+	return null
+}
+
+function* watchFrames(items: Todo[]) {
+	for (const todo of items) yield sse({ event: 'item', data: todo })
+}
+
 const app = new Elysia()
 	.get('/rpc/todos.list', ({ query }) => {
 		const input = parseInputObject(query.input)
@@ -67,6 +79,18 @@ const app = new Elysia()
 		if (!todo) return errorResponse(404, 'not found')
 		return todo
 	})
+	.post(
+		'/rpc/todos.watch',
+		({ body, set }) => {
+			const filter = parseWatchBody(body)
+			if (filter === null) return errorResponse(422, 'invalid input')
+			const items = filter.done === null ? todos : todos.filter((todo) => todo.done === filter.done)
+			set.headers['content-type'] = 'text/event-stream; charset=utf-8'
+			set.headers['cache-control'] = 'no-cache'
+			return sse(watchFrames(items))
+		},
+		{ body: t.Any() }
+	)
 	.post(
 		'/rpc/todos.add',
 		({ body }) => {
