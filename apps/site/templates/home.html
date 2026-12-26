@@ -4,7 +4,7 @@
       <h1>Typed RPC that runs in your veins.</h1>
       <p>A small RPC framework for <a href="https://blood-lang.org">Blood</a>, in the spirit of <a href="https://elysiajs.com">Elysia</a>. One type. Server and client. Same bloodline.</p>
       <div class="actions">
-        <a class="button" href="guide/#install">Install v0.1.0</a>
+        <a class="button" href="guide/#install">Install v0.1.1</a>
         <a class="button quiet" href="https://github.com/kulterryan/blood-rpc">View on GitHub</a>
       </div>
     </div>
@@ -74,7 +74,7 @@
 <section class="wrap split lab">
   <div>
     <h2>Lab tests need no socket</h2>
-    <p>Provide <code>http.Call.Loopback</code> and the same client runs against your app in memory.</p>
+    <p>Provide <code>rpc.Call.Loopback</code> and the same client runs against your app in memory.</p>
     <p>Failures keep their type too. What a handler raises with <code>fail rpc.not_found(..)</code> is the same <code>rpc.Error</code> the caller gets back, code and message included.</p>
   </div>
   <div class="stack">
@@ -83,12 +83,28 @@
   </div>
 </section>
 
+<section class="streaming">
+  <div class="wrap split">
+    <div>
+      <p class="eyebrow">New in v0.1.1</p>
+      <h2>One const, a stream of answers</h2>
+      <p>Some answers don't fit in one value. A <code>stream</code> procedure shares its <code>const</code> the same way: the server emits typed items with <code>out.send(..)</code>, and the client reads them as Server-Sent Events.</p>
+      <p><code>api.collect</code> waits for the whole stream; <code>api.stream</code> hands each item to a callback, and returning <code>false</code> stops early. The same <code>rpc.Error</code> codes cross the wire, and OpenAPI lists streams under <code>text/event-stream</code>. Handlers finish before the response opens, so v0.1.1 is buffered SSE for finite result sets: no live producers or subscriptions yet.</p>
+      <figure class="code wraps"><figcaption>What goes over the wire</figcaption>{{stream_wire}}</figure>
+    </div>
+    <div class="stack">
+      <figure class="code wraps"><figcaption>Server: r.stream</figcaption>{{stream_server}}</figure>
+      <figure class="code wraps"><figcaption>Client: api.stream / api.collect</figcaption>{{stream_client}}</figure>
+    </div>
+  </div>
+</section>
+
 <section class="wrap donor">
   <h2>Universal donor</h2>
   <p>Blood clients share the <code>const</code>. Everything else gets plain HTTP and JSON, described by an OpenAPI 3.1 document that the server writes itself.</p>
   <dl class="routes">
     <div><dt><b>GET</b> /openapi.json</dt><dd>The whole API, ready for the OpenAPI tools of your language.</dd></div>
-    <div><dt><b>POST</b> /rpc/{name}</dt><dd>Calls a procedure. The JSON body is its input.</dd></div>
+    <div><dt><b>POST</b> /rpc/{name}</dt><dd>Calls a procedure. The JSON body is its input; streams answer with Server-Sent Events.</dd></div>
     <div><dt><b>GET</b> /rpc/{name}?input={json}</dt><dd>Calls a query. Mutations refuse <code>GET</code>.</dd></div>
     <div><dt><b>POST</b> /rpc</dt><dd>Calls up to 100 procedures in one request.</dd></div>
   </dl>
@@ -98,16 +114,16 @@
   <div class="wrap split">
     <div>
       <h2>Before you bleed</h2>
-      <p>Read the side effects first. This is v0.1.0 of a framework for a language that is itself early pre-alpha.</p>
+      <p>Read the side effects first. This is v0.1.1 of a framework for a language that is itself early pre-alpha.</p>
       <div class="actions">
         <a class="button" href="guide/#install">Read the install steps</a>
         <a class="button quiet" href="https://github.com/kulterryan/blood-rpc/tree/main/examples/todo">See the todo example</a>
       </div>
     </div>
     <ul>
-      <li>You need Blood 0.0.22 or later.</li>
+      <li>You need Blood 0.0.23 or later.</li>
       <li>A runtime trap in a handler, such as an index out of bounds, stops the whole server.</li>
-      <li>There's no streaming and no subscriptions yet.</li>
+      <li>Streams are buffered server-to-client SSE; live producers and subscriptions are not there yet.</li>
       <li>Blood asks you to approve what the package may touch. The guide has the exact grants.</li>
     </ul>
   </div>

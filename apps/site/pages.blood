@@ -14,6 +14,9 @@ pub fn home(layout: str, body: str, readme: str) -> str fails { Broken } {
         ("rule", highlight(sample_line(readme, "type Title")?, "blood")),
         ("handler", highlight(sample_line(readme, "r.on(GET)")?, "blood")),
         ("lab_test", highlight(sample(readme, "a missing todo")?, "blood")),
+        ("stream_server", highlight(sample(readme, "r.stream(TICKS)")?, "blood")),
+        ("stream_client", highlight(sample(readme, "api.collect(TICKS")?, "blood")),
+        ("stream_wire", highlight(sample(readme, "curl -N --json")?, "sh")),
     ])?
     fill(layout, [
         ("page", "home"),

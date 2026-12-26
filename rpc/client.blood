@@ -2,7 +2,7 @@
 namespace rpc
 
 /// A server to call. `http.Call` does the sending: `http.Call.FromClient` over the network, or
-/// `http.Call.Loopback` straight into the app under test.
+/// `rpc.Call.Loopback` straight into the app under test.
 pub struct Client {
     pub base: str,
     priv headers: Vec<(str, str)> = [],
@@ -26,17 +26,32 @@ pub fn Client.with_bearer(move c: Client, token: str) -> Client {
     Client.with_header(move c, "Authorization", "Bearer $token")
 }
 
+/// Builds the HTTP request for calling `name` with `input`. Streaming calls ask for events and
+/// use [[http.ClientTimeout.streaming]] so a quiet stream isn't cut off by a total deadline.
+priv fn request<I: std.Json>(c: Client, name: str, input: I, streaming: bool) -> http.ClientRequest fails { Error } {
+    let url = "${c.base}/rpc/"
+    std.url.encode_component(mut url, name)
+    let req0 = http.ClientRequest.post(url).with_json(input)
+    let req = if streaming { req0.with_timeout(http.ClientTimeout.streaming()) } else { req0 }
+    let out: http.ClientRequest = if streaming {
+        try { req.with_header("Accept", "text/event-stream")? } catch {
+            _ => fail bad_request("the `Accept` header isn't valid")
+        }
+    } else {
+        req
+    }
+    for (header_name, value) in c.headers {
+        out = try { http.ClientRequest.with_header(move out, header_name, value)? } catch {
+            _ => fail bad_request("the header `$header_name` isn't valid")
+        }
+    }
+    out
+}
+
 /// Calls `proc` with `input`. A handler's [[Error]] arrives as it was raised; a server that can't
 /// be reached fails with [[Code.Unavailable]].
 pub fn Client.call<I: std.Json, O: std.Json>(c: Client, proc: Proc<I, O>, input: I) -> O needs { http.Call } fails { Error } {
-    let url = "${c.base}/rpc/"
-    std.url.encode_component(mut url, proc.name)
-    let req = http.ClientRequest.post(url).with_json(input)
-    for (name, value) in c.headers {
-        req = try { http.ClientRequest.with_header(move req, name, value)? } catch {
-            _ => fail bad_request("the header `$name` isn't valid")
-        }
-    }
+    let req = request(c, proc.name, input, false)?
     let answer = try { http.Call.execute(req)? } catch {
         e => fail unavailable("can't call `${proc.name}`: ${e.describe()}")
     }
@@ -48,4 +63,143 @@ pub fn Client.call<I: std.Json, O: std.Json>(c: Client, proc: Proc<I, O>, input:
     try { std.json.decode<O>(text)? } catch {
         bad => fail internal_error("`${proc.name}` answered with something else: ${bad.format()}")
     }
+}
+
+/// Calls the streaming procedure `proc` with `input` and passes each item to `on_item`, in order.
+/// Returning `false` from `on_item` stops reading and closes the stream. A handler's [[Error]]
+/// arrives as it was raised; a server that can't be reached fails with [[Code.Unavailable]].
+///
+/// The transport must deliver the response body as it arrives for items to be read incrementally:
+/// `http.Client.Live` or `http.Client.Reactor` through `http.Call.FromClient`, or
+/// `rpc.Call.Loopback` in tests.
+pub fn Client.stream<I: std.Json, O: std.Json>(
+    c: Client,
+    proc: StreamProc<I, O>,
+    input: I,
+    on_item: (move O) -> bool,
+) -> () needs { http.Call } fails { Error } {
+    let stream = EventStream.open(request(c, proc.name, input, true)?, proc.name)?
+    defer EventStream.close(move stream)
+    loop {
+        let next: Option<O> = stream.next<O>()?
+        let .Some(item) = next else { break }
+        if !on_item(item) { return }
+    }
+}
+
+/// Reads a stream until the server ends it, collecting the items.
+pub fn Client.collect<I: std.Json, O: std.Json>(
+    c: Client,
+    proc: StreamProc<I, O>,
+    input: I,
+) -> Vec<O> needs { http.Call } fails { Error } {
+    let stream = EventStream.open(request(c, proc.name, input, true)?, proc.name)?
+    defer EventStream.close(move stream)
+    let out: Vec<O> = []
+    loop {
+        let next: Option<O> = stream.next<O>()?
+        let .Some(item) = next else { break }
+        out.push(item)
+    }
+    out
+}
+
+/// An open response to a streaming procedure; `next` yields its items one Server-Sent Event at a
+/// time. It owns the response body, so it is closed when done: [`EventStream.close`].
+priv struct EventStream {
+    priv body: http.BodyHandle,
+    priv parser: http.SseParser,
+    priv buf: std.bytes.Bytes,
+    priv ended: bool,
+    priv name: str,
+}
+
+/// Opens `req`, turns a non-2xx answer into the handler's [[Error]] (closing the body), and checks
+/// that a successful answer really is an event stream.
+priv fn EventStream.open(req: http.ClientRequest, name: str) -> EventStream needs { http.Call } fails { Error } {
+    let opened = try { http.Call.open(req)? } catch {
+        e => fail unavailable("can't call `$name`: ${e.describe()}")
+    }
+    let (status, headers, body) = http.OpenedResponse.into_parts(move opened)
+    if status < 200 || status >= 300 {
+        fail error_for_stream(move body, status, name)
+    }
+    let kind = headers.get("Content-Type") ?? ""
+    let media = kind.split(";")[0].trim()
+    if !std.text.eq_ignore_ascii_case(media, "text/event-stream") {
+        http.Call.close_body_quiet(move body)
+        fail internal_error("`$name` didn't answer with an event stream")
+    }
+    EventStream {
+        body,
+        parser: http.SseParser.new(),
+        buf: std.bytes.Bytes.new(),
+        ended: false,
+        name: name.clone(),
+    }
+}
+
+/// Reads chunks until one item is parsed, ignoring event kinds this version doesn't use.
+priv fn EventStream.next<O: std.Json>(mut stream: EventStream) -> Option<O> needs { http.Call } fails { Error } {
+    loop {
+        let at: u64 = 0
+        let next: Option<http.SseEvent> = try { stream.parser.step(stream.buf.view_of(), mut at)? } catch {
+            _ => fail internal_error("`${stream.name}` sent an event stream that couldn't be read")
+        }
+        match next {
+            .Some(ev) => {
+                stream.buf.consume(at)
+                if ev.event == "item" {
+                    let item: O = try { std.json.decode<O>(ev.data)? } catch {
+                        bad => fail internal_error("`${stream.name}` sent an item that isn't its output: ${bad.format()}")
+                    }
+                    return .Some(item)
+                }
+            },
+            .None => {
+                stream.buf.clear()
+                if stream.ended { return .None }
+                let chunk = try { http.Call.read_body(mut stream.body, http.CLIENT_READ_CHUNK_BYTES)? } catch {
+                    e => fail unavailable("can't read `${stream.name}`: ${e.describe()}")
+                }
+                stream.ended = chunk.done
+                stream.buf.push_bytes(chunk.data.view_of())
+            },
+        }
+    }
+}
+
+/// Releases the response body of `stream`.
+priv fn EventStream.close(move stream: EventStream) needs { http.Call } {
+    let EventStream { body, parser: _, buf: _, ended: _, name: _ } = move stream
+    http.Call.close_body_quiet(move body)
+}
+
+/// Reads a failed streaming call's error body and turns it into the [[Error]] to raise. Always
+/// closes `body`.
+priv fn error_for_stream(move body: http.BodyHandle, status: u16, name: str) -> Error needs { http.Call } {
+    let text: str = try { read_body_text(mut body, name)? } catch {
+        e => {
+            http.Call.close_body_quiet(move body)
+            return e
+        },
+    }
+    http.Call.close_body_quiet(move body)
+    let failure = std.json.decode<Failure>(text) ?? return internal_error("`$name` answered with status $status")
+    failure.error
+}
+
+/// Reads the whole (small) error body of a failed streaming call as text.
+priv fn read_body_text(mut body: http.BodyHandle, name: str) -> str needs { http.Call } fails { Error } {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    loop {
+        let chunk = try { http.Call.read_body(mut body, 16_384)? } catch {
+            e => fail unavailable("can't read `$name`: ${e.describe()}")
+        }
+        let ended: bool = chunk.done
+        out.push_bytes(chunk.data.view_of())
+        if out.len() > 1_048_576u64 { fail internal_error("`$name` answered with an error that was too large") }
+        if ended { break }
+    }
+    std.bytes.to_str(out.view_of()) ?? fail internal_error("`$name` answered with text that isn't UTF-8")
 }

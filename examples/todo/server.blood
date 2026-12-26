@@ -24,6 +24,15 @@ fn todos(mut r: rpc.Router) needs { Store } fails { rpc.Error } {
     r.on(GET) { input => Store.find(input.id) ?? fail no_todo(input.id) }?
     r.on(ADD) { input => Store.add(input.title) }?
     r.on(FINISH) { input => Store.finish(input.id) ?? fail no_todo(input.id) }?
+    r.stream(WATCH) { move input, out =>
+        for t in move Store.list() {
+            let keep = match input.done {
+                .Some(done) => t.done == done,
+                .None => true,
+            }
+            if keep { out.send(t) }
+        }
+    }?
 }
 
 fn no_todo(id: u64) -> rpc.Error { rpc.not_found("no todo $id") }

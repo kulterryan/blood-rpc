@@ -1,7 +1,7 @@
 /// The whole stack, from client to store and back, with no socket.
 namespace todo.todo_tests
 
-priv bundle Stack = { todo.Store.Memory, rpc.Http, http.Call.Loopback }
+priv bundle Stack = { todo.Store.Memory, rpc.Http, rpc.Call.Loopback }
 
 fn api() -> rpc.Client { rpc.Client.new("http://local") }
 
@@ -29,5 +29,16 @@ test "only the admin clears the list" {
         let r = try api().with_bearer("guess").call(todo.CLEAR, rpc.Empty {})
         assert r.err() is .Some(e) && e.code == .Forbidden
         assert api().with_bearer("secret").call(todo.CLEAR, rpc.Empty {})? == rpc.Empty {}
+    }
+}
+
+test "a stream sends the matching todos in order" {
+    provide { Stack, todo.App.Live("secret") } {
+        let _ = api().call(todo.ADD, todo.NewTodo { title: todo.Title("milk") })?
+        let _ = api().call(todo.ADD, todo.NewTodo { title: todo.Title("eggs") })?
+        let open = api().collect(todo.WATCH, todo.Filter { done: .Some(false) })?
+        assert open.len() == 2 && open[0].title == "milk" && open[1].title == "eggs"
+        let done = api().collect(todo.WATCH, todo.Filter { done: .Some(true) })?
+        assert done.len() == 0
     }
 }

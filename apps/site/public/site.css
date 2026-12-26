@@ -104,11 +104,14 @@ footer a { color: inherit; }
 .split { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 32px clamp(32px, 4vw, 56px); align-items: start; }
 .split h2 + p, .donor h2 + p { margin-top: 20px; }
 .split p + p { margin-top: 14px; }
-.split p + .code { margin-top: 26px; }
+.split p + .code, .split p + .stack { margin-top: 26px; }
 .stack { display: grid; gap: 16px; min-width: 0; }
-.program, .lab, .donor { padding-block: clamp(64px, 8vw, 112px); }
+.program, .lab, .streaming, .donor { padding-block: clamp(64px, 8vw, 112px); }
 
-.screening { background: var(--paper); border-block: 1px solid var(--rule); padding-block: clamp(64px, 8vw, 112px); }
+.screening, .streaming { background: var(--paper); border-block: 1px solid var(--rule); }
+.streaming .eyebrow { display: inline-block; margin-bottom: 14px; padding: 4px 12px; border-radius: 99px; background: var(--arterial); color: #fff; font-size: 0.85rem; font-weight: 700; letter-spacing: 0.02em; }
+
+.screening { padding-block: clamp(64px, 8vw, 112px); }
 .screening .intro { align-items: center; margin-bottom: 40px; }
 table { width: 100%; border-collapse: collapse; text-align: left; }
 caption { text-align: left; color: var(--muted); padding-bottom: 12px; }
@@ -119,7 +122,6 @@ thead th { border-bottom: 2px solid var(--ink); }
 .match { background: #dcefe3; color: #14522c; }
 .reject { background: #fbdde2; color: #8c0a1f; }
 
-.lab { padding-bottom: clamp(32px, 4vw, 56px); }
 .donor > p { max-width: 40em; }
 .routes { margin-top: 36px; border-top: 2px solid var(--ink); }
 .routes div { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 4px clamp(32px, 5vw, 72px); padding-block: 14px; border-bottom: 1px solid var(--rule); }

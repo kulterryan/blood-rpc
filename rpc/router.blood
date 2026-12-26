@@ -32,13 +32,17 @@ pub struct Endpoint {
 
 priv enum Job {
     Describe,
-    Call { name: str, input: str, read_only: bool },
+    /// A call in a batch: ordinary procedures only.
+    Batch { name: str, input: str, read_only: bool },
+    /// One HTTP call: ordinary procedures answer, streams emit.
+    Serve { name: str, input: str, read_only: bool },
 }
 
 /// One pass over an app's procedures.
 pub struct Router {
     priv job: Job,
     priv reply: Option<str> = .None,
+    priv events: Option<Vec<str>> = .None,
     priv endpoints: Vec<Endpoint> = [],
 }
 
@@ -66,6 +70,41 @@ pub fn Router.on<I: std.Json + Type, O: std.Json + Type>(
     }
 }
 
+/// Answers the streaming procedure `proc`: `handler` receives its input and an [[Emitter]] to
+/// send each item to. Items are sent to the client as Server-Sent Events, in order. A handler
+/// failure reaches the client as a normal typed [[Error]] before any event is sent.
+///
+/// ```blood
+/// r.stream(TICKS) { move input, out =>
+///     for i in 0..input.count { out.send(Tick { n: i }) }
+/// }?
+/// ```
+///
+/// It's `@inline` so that closures inside a handler can use the handler's own variables.
+@inline
+pub fn Router.stream<I: std.Json + Type, O: std.Json + Type>(
+    mut r: Router,
+    proc: StreamProc<I, O>,
+    handler: (move I, mut Emitter<O>) -> () fails E,
+) fails { E, Error } {
+    match r.visit(proc.name, .Query)? {
+        .Skip => {}
+        .Describe => r.describe(proc.name, .Stream, proc.doc, Type.schema<I>(), Type.schema<O>())
+        .Answer(json) => {
+            if r.job is .Batch { .. } { fail bad_request("`${proc.name}` is a stream: call it on its own") }
+            let input = try { std.json.decode<I>(json)? } catch { bad => fail invalid_input(explain(bad)) }
+            let out = Emitter<O> {}
+            handler(move input, mut out)?
+            r.answer_stream(move out.frames)
+        }
+    }
+}
+
+/// One Server-Sent Event carrying an item: `event: item` and the item's JSON as `data`.
+priv fn item_frame(json: str) -> str {
+    "event: item\ndata: $json\n\n"
+}
+
 /// Why JSON didn't decode, in words for the caller. Called by [[Router.on]].
 pub fn explain(bad: std.json.Bad) -> str { bad.format().replace("found Token.", "found ") }
 
@@ -77,16 +116,26 @@ pub enum Visit {
     Answer(str),
 }
 
-/// Called by [[Router.on]].
+/// Called by [[Router.on]] and [[Router.stream]].
 pub fn Router.visit(mut r: Router, name: str, kind: Kind) -> Visit fails { Error } {
     match r.job {
         .Describe => .Describe,
-        .Call { name: wanted, input, read_only } => {
-            if wanted != name || r.reply is .Some(_) { return .Skip }
-            if read_only && kind is .Mutation { fail bad_request("`$name` is a mutation: call it with POST") }
-            .Answer(input.clone())
-        }
+        .Batch { name: wanted, input, read_only } => r.match_call(wanted, name, kind, input, read_only)?,
+        .Serve { name: wanted, input, read_only } => r.match_call(wanted, name, kind, input, read_only)?,
     }
+}
+
+priv fn Router.match_call(
+    r: Router,
+    wanted: str,
+    name: str,
+    kind: Kind,
+    input: str,
+    read_only: bool,
+) -> Visit fails { Error } {
+    if wanted != name || r.reply is .Some(_) || r.events is .Some(_) { return .Skip }
+    if read_only && kind is .Mutation { fail bad_request("`$name` is a mutation: call it with POST") }
+    .Answer(input.clone())
 }
 
 /// Called by [[Router.on]].
@@ -97,6 +146,11 @@ pub fn Router.describe(mut r: Router, name: str, kind: Kind, doc: str, move inpu
 /// Called by [[Router.on]].
 pub fn Router.answer(mut r: Router, move json: str) {
     r.reply = .Some(json)
+}
+
+/// Called by [[Router.stream]].
+pub fn Router.answer_stream(mut r: Router, move frames: Vec<str>) {
+    r.events = .Some(move frames)
 }
 
 /// Whether this pass is a call to a procedure whose name starts with `prefix`. Use it to guard a
@@ -110,17 +164,37 @@ pub fn Router.answer(mut r: Router, move json: str) {
 pub fn Router.calls(r: Router, prefix: str) -> bool {
     match r.job {
         .Describe => false,
-        .Call { name, .. } => name.starts_with(prefix),
+        .Batch { name, .. } => name.starts_with(prefix),
+        .Serve { name, .. } => name.starts_with(prefix),
     }
 }
 
+/// One single-call answer: JSON text, or the frames of a stream.
+priv enum Answer {
+    Reply(str),
+    Stream(Vec<str>),
+}
+
 /// Calls the procedure `name` with JSON `input` (empty means `{}`) and returns its JSON output.
-/// `read_only` refuses mutations.
+/// `read_only` refuses mutations. Streams stay for [[serve_call]].
 pub fn dispatch(req: http.Request, name: str, input: str, read_only: bool = false) -> str needs { App } fails { Error } {
     let json = if input.is_empty() { "{}" } else { input.clone() }
-    let r = Router { job: .Call { name: name.clone(), input: json, read_only } }
+    let r = Router { job: .Batch { name: name.clone(), input: json, read_only } }
     App.routes(mut r, req)?
     r.reply ?? fail not_found("no procedure named `$name`")
+}
+
+/// Calls `name` with JSON `input` for one HTTP request. An ordinary procedure answers [[Answer.Reply]]
+/// with its JSON output; a stream answers [[Answer.Stream]] with its Server-Sent Event frames.
+/// Errors raised by validation, guards or a handler before streaming still fail with [[Error]].
+priv fn serve_call(req: http.Request, name: str, input: str, read_only: bool = false) -> Answer needs { App } fails { Error } {
+    let json = if input.is_empty() { "{}" } else { input.clone() }
+    let r = Router { job: .Serve { name: name.clone(), input: json, read_only } }
+    App.routes(mut r, req)?
+    match r.events {
+        .Some(frames) => Answer.Stream(move frames),
+        .None => Answer.Reply(r.reply ?? fail not_found("no procedure named `$name`")),
+    }
 }
 
 /// Every procedure of the app, in the order `routes` lists them. Fails if two share a name.

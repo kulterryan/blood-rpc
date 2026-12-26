@@ -11,7 +11,7 @@ priv layer Files: http.App needs { std.sys.Fs } {
 }
 
 pub fn main() fails { std.sys.IoError, std.Malformed, site.Broken, http.RouteConflict } {
-    provide { std.sys.Host, Files } {
+    provide { std.sys.Host, Files, http.Exchange.FromApp } {
         site.build()?
         rpc.serve(4321)?
     }

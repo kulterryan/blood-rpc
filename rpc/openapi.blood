@@ -97,8 +97,13 @@ priv fn path_item(types: Types, e: Endpoint) -> str {
     let out = "${quote("/rpc/${e.name}")}:{\"post\":{\"operationId\":${quote(e.name)},\"tags\":[${quote(e.name.split(".")[0])}],"
     out.push("\"summary\":${quote(if e.doc.is_empty() { e.name.clone() } else { e.doc.clone() })},")
     out.push("\"requestBody\":{\"required\":true,\"content\":{\"application/json\":{\"schema\":$body}}},")
-    out.push("\"responses\":{\"200\":{\"description\":\"The procedure's output.\",\"content\":{\"application/json\":")
-    out.push("{\"schema\":${schema(types, e.output)}}}},\"default\":{\"$$ref\":\"#/components/responses/Error\"}}}}")
+    if e.kind is .Stream {
+        out.push("\"responses\":{\"200\":{\"description\":\"The procedure's events, each a Server-Sent Event whose data is one output.\",\"content\":{\"text/event-stream\":")
+        out.push("{\"schema\":${schema(types, e.output)}}}},\"default\":{\"$$ref\":\"#/components/responses/Error\"}}}}")
+    } else {
+        out.push("\"responses\":{\"200\":{\"description\":\"The procedure's output.\",\"content\":{\"application/json\":")
+        out.push("{\"schema\":${schema(types, e.output)}}}},\"default\":{\"$$ref\":\"#/components/responses/Error\"}}}}")
+    }
     out
 }
 

@@ -10,5 +10,8 @@ pub fn main() fails { rpc.Error, std.sys.IoError } {
         for t in api.call(todo.LIST, todo.Filter {})? {
             std.sys.Stdio.write_out("${t.id} ${if t.done { "done" } else { "open" }} ${t.title}\n")?
         }
+        for t in api.collect(todo.WATCH, todo.Filter {})? {
+            std.sys.Stdio.write_out("watching ${t.id} ${t.title}\n")?
+        }
     }
 }
