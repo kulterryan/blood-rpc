@@ -4,12 +4,133 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>blood-rpc: typed JSON-RPC 2.0 and SSE for Blood</title>
-    <meta name="description" content="A small typed RPC framework for Blood: JSON-RPC 2.0 over HTTP, typed SSE streams, one type shared by server and client, no code generation.">
-    <meta property="og:title" content="blood-rpc: typed JSON-RPC 2.0 and SSE for Blood">
-    <meta property="og:description" content="A small typed RPC framework for Blood: JSON-RPC 2.0 over HTTP, typed SSE streams, one type shared by server and client, no code generation.">
-    <meta property="og:type" content="website">
+    <meta name="description" content="blood-rpc is a small typed RPC framework for Blood: JSON-RPC 2.0 over HTTP, typed SSE streams, one type shared by server and client, and no code generation.">
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+    <meta name="color-scheme" content="dark">
     <meta name="theme-color" content="#0a0204">
+    <link rel="canonical" href="https://blood-rpc-web.workers.dev/">
+    <link rel="alternate" type="text/markdown" href="https://blood-rpc-web.workers.dev/index.md" title="Markdown">
+    <link rel="describedby" type="text/plain" href="https://blood-rpc-web.workers.dev/llms.txt" title="llms.txt">
+    <meta property="og:site_name" content="blood-rpc">
+    <meta property="og:locale" content="en_US">
+    <meta property="og:title" content="blood-rpc: typed JSON-RPC 2.0 and SSE for Blood">
+    <meta property="og:description" content="blood-rpc is a small typed RPC framework for Blood: JSON-RPC 2.0 over HTTP, typed SSE streams, one type shared by server and client, and no code generation.">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://blood-rpc-web.workers.dev/">
+    <meta property="og:image" content="https://blood-rpc-web.workers.dev/og.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="blood-rpc — typed JSON-RPC 2.0 and SSE for Blood">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="blood-rpc: typed JSON-RPC 2.0 and SSE for Blood">
+    <meta name="twitter:description" content="blood-rpc is a small typed RPC framework for Blood: JSON-RPC 2.0 over HTTP, typed SSE streams, one type shared by server and client, and no code generation.">
+    <meta name="twitter:image" content="https://blood-rpc-web.workers.dev/og.png">
+    <meta name="twitter:image:alt" content="blood-rpc — typed JSON-RPC 2.0 and SSE for Blood">
     <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+    <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://blood-rpc-web.workers.dev/#website",
+      "url": "https://blood-rpc-web.workers.dev/",
+      "name": "blood-rpc",
+      "description": "A small typed RPC framework for Blood: JSON-RPC 2.0 over HTTP, typed SSE streams, one type shared by server and client, and no code generation.",
+      "inLanguage": "en",
+      "publisher": { "@id": "https://blood-rpc-web.workers.dev/#person" }
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://blood-rpc-web.workers.dev/#software",
+      "name": "blood-rpc",
+      "url": "https://blood-rpc-web.workers.dev/",
+      "description": "A small typed RPC framework for the Blood programming language with JSON-RPC 2.0 over HTTP, typed SSE streams, shared server and client types, and no code generation.",
+      "applicationCategory": "DeveloperApplication",
+      "applicationSubCategory": "RPC framework",
+      "operatingSystem": "Linux, macOS",
+      "programmingLanguage": "Blood",
+      "softwareVersion": "0.2.0",
+      "license": "https://github.com/kulterryan/blood-rpc/blob/main/LICENSE",
+      "codeRepository": "https://github.com/kulterryan/blood-rpc",
+      "downloadUrl": "https://github.com/kulterryan/blood-rpc/tree/v0.2.0",
+      "featureList": [
+        "Typed RPC procedures shared by server and client",
+        "JSON-RPC 2.0 over HTTP with batches and notifications",
+        "Typed Server-Sent Events streaming",
+        "Type validation before handlers run",
+        "In-memory loopback tests without sockets",
+        "OpenAPI 3.1 for other languages"
+      ],
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "author": { "@id": "https://blood-rpc-web.workers.dev/#person" },
+      "sameAs": ["https://github.com/kulterryan/blood-rpc"]
+    },
+    {
+      "@type": "Person",
+      "@id": "https://blood-rpc-web.workers.dev/#person",
+      "name": "Aryan Chaurasia",
+      "url": "https://github.com/kulterryan",
+      "sameAs": ["https://github.com/kulterryan"]
+    },
+    {
+      "@type": "FAQPage",
+      "@id": "https://blood-rpc-web.workers.dev/#faq",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "What is blood-rpc?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "blood-rpc is a small typed RPC framework for the Blood programming language, in the spirit of Elysia. A procedure is a const shared by the server and the client, so their types cannot disagree and no code generation is needed."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does blood-rpc speak JSON-RPC 2.0?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. The canonical endpoint is POST /rpc, with standard method calls, batches, notifications and integer error codes. Typed rpc.Error details are preserved in error.data, and an OpenAPI 3.1 document is available at /openapi.json."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does blood-rpc support streaming?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. A stream procedure emits typed items as Server-Sent Events (SSE). api.collect waits for the whole stream, while api.stream passes each item to a callback. Streaming is currently buffered for finite result sets; live producers and subscriptions are not supported yet."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can other languages call a blood-rpc server?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. Blood clients share the procedure const directly. Any other language can call POST /rpc with JSON-RPC 2.0, use the native /rpc/{name} endpoints, or generate a client from the OpenAPI 3.1 document at /openapi.json."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "What do I need to run blood-rpc?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "You need Blood 0.0.23 or later. blood-rpc is v0.2.0 and early pre-alpha, so it is not recommended for production yet."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How does validation work?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "The type system is the validator. Refined types such as Title are checked before a handler runs, and invalid input becomes JSON-RPC -32602 Invalid params with the typed rpc.Error preserved in error.data."
+          }
+        }
+      ]
+    }
+  ]
+}
+    </script>
     <link rel="preload" href="./fonts/go-mono-bold.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="./site.css">
     <script src="./copy.js" defer></script>
@@ -98,9 +219,9 @@
   </svg>
   <div class="wrap">
     <div class="pitch">
-      <h1>blood-rpc</h1>
+      <h1>blood-rpc <span class="vh">— typed JSON-RPC 2.0 and SSE RPC framework for Blood</span></h1>
       <p class="pill"><svg class="icon" aria-hidden="true"><use href="#i-drop"/></svg>Typed JSON-RPC 2.0 + SSE for Blood</p>
-      <p class="lede">A small RPC framework for <a href="https://blood-lang.org">Blood</a>. One type. Server and client. Same bloodline. Speaks JSON-RPC 2.0 with typed SSE streams, benchmarked head to head against 13 other frameworks.</p>
+      <p class="lede">blood-rpc is a small typed RPC framework for <a href="https://blood-lang.org">Blood</a>. One type. Server and client. Same bloodline. It speaks JSON-RPC 2.0 with typed SSE streams and is benchmarked head to head against 13 other frameworks.</p>
       <div class="actions">
         <a class="button" href="guide/#install">Install v0.2.0</a>
         <a class="button quiet" href="https://github.com/kulterryan/blood-rpc">View on GitHub</a>
@@ -166,7 +287,7 @@
 
 <section class="benchmarks" id="benchmarks">
   <div class="wrap">
-    <h2>Every framework, same endpoints</h2>
+    <h2><span class="vh">blood-rpc benchmarks: </span>Every framework, same endpoints</h2>
     <p>Fourteen targets, one todo API over JSON-RPC 2.0 at <code>POST /rpc</code>, identical contracts checked before every run. Requests per second, higher is better. The load generator shares the machine, so read these as comparative, not as maximum capacity. <a href="https://github.com/kulterryan/blood-rpc/tree/main/blood-bench">How it's measured</a></p>
     <div class="charts"><figure class="chart"><figcaption><b>todos.get</b> <span>Read one todo</span></figcaption><ol><li class="self" style="--share:100.0%"><span class="who">blood-rpc</span><span class="bar"></span><span class="rps">227,519</span></li><li style="--share:63.9%"><span class="who">Hono</span><span class="bar"></span><span class="rps">145,360</span></li><li style="--share:63.4%"><span class="who">Elysia 2 RC</span><span class="bar"></span><span class="rps">144,193</span></li><li style="--share:62.6%"><span class="who">Bun.serve</span><span class="bar"></span><span class="rps">142,378</span></li><li style="--share:61.1%"><span class="who">Elysia</span><span class="bar"></span><span class="rps">138,940</span></li><li style="--share:60.8%"><span class="who">h3</span><span class="bar"></span><span class="rps">138,316</span></li><li style="--share:58.2%"><span class="who">Hyper</span><span class="bar"></span><span class="rps">132,331</span></li><li style="--share:48.9%"><span class="who">Fastify</span><span class="bar"></span><span class="rps">111,277</span></li><li style="--share:46.6%"><span class="who">Echo</span><span class="bar"></span><span class="rps">106,132</span></li><li style="--share:46.3%"><span class="who">Gin</span><span class="bar"></span><span class="rps">105,250</span></li><li style="--share:34.9%"><span class="who">Express</span><span class="bar"></span><span class="rps">79,340</span></li><li style="--share:34.7%"><span class="who">Koa</span><span class="bar"></span><span class="rps">78,902</span></li><li style="--share:26.3%"><span class="who">Nest</span><span class="bar"></span><span class="rps">59,852</span></li><li style="--share:1.3%"><span class="who">Laravel</span><span class="bar"></span><span class="rps">3,019</span></li></ol></figure>
 <figure class="chart"><figcaption><b>todos.add</b> <span>Create a todo</span></figcaption><ol><li class="self" style="--share:100.0%"><span class="who">blood-rpc</span><span class="bar"></span><span class="rps">222,731</span></li><li style="--share:59.6%"><span class="who">Bun.serve</span><span class="bar"></span><span class="rps">132,698</span></li><li style="--share:59.0%"><span class="who">Elysia 2 RC</span><span class="bar"></span><span class="rps">131,384</span></li><li style="--share:56.6%"><span class="who">Elysia</span><span class="bar"></span><span class="rps">126,124</span></li><li style="--share:55.1%"><span class="who">h3</span><span class="bar"></span><span class="rps">122,705</span></li><li style="--share:54.2%"><span class="who">Hono</span><span class="bar"></span><span class="rps">120,802</span></li><li style="--share:51.2%"><span class="who">Hyper</span><span class="bar"></span><span class="rps">114,008</span></li><li style="--share:46.9%"><span class="who">Echo</span><span class="bar"></span><span class="rps">104,544</span></li><li style="--share:44.6%"><span class="who">Gin</span><span class="bar"></span><span class="rps">99,227</span></li><li style="--share:42.7%"><span class="who">Fastify</span><span class="bar"></span><span class="rps">95,170</span></li><li style="--share:31.6%"><span class="who">Express</span><span class="bar"></span><span class="rps">70,480</span></li><li style="--share:30.1%"><span class="who">Koa</span><span class="bar"></span><span class="rps">67,140</span></li><li style="--share:25.0%"><span class="who">Nest</span><span class="bar"></span><span class="rps">55,777</span></li><li style="--share:1.4%"><span class="who">Laravel</span><span class="bar"></span><span class="rps">3,108</span></li></ol></figure>
@@ -322,6 +443,37 @@ api.<span class="function">stream</span>(TICKS, <span class="type">Count</span> 
   </dl>
 </section>
 
+<section class="wrap faq" id="faq">
+  <h2>blood-rpc FAQ</h2>
+  <p>Short answers about what blood-rpc is, how it speaks JSON-RPC 2.0, and what it can do today.</p>
+  <div class="faq-list">
+    <article>
+      <h3>What is blood-rpc?</h3>
+      <p>blood-rpc is a small typed RPC framework for the Blood programming language, in the spirit of Elysia. A procedure is a <code>const</code> shared by the server and the client, so their types cannot disagree and no code generation is needed.</p>
+    </article>
+    <article>
+      <h3>Does blood-rpc speak JSON-RPC 2.0?</h3>
+      <p>Yes. The canonical endpoint is <code>POST /rpc</code>, with standard method calls, batches, notifications and integer error codes. Typed <code>rpc.Error</code> details are preserved in <code>error.data</code>, and an OpenAPI 3.1 document is available at <code>/openapi.json</code>.</p>
+    </article>
+    <article>
+      <h3>Does blood-rpc support streaming?</h3>
+      <p>Yes. A <code>stream</code> procedure emits typed items as Server-Sent Events (SSE). <code>api.collect</code> waits for the whole stream, while <code>api.stream</code> passes each item to a callback. Streaming is currently buffered for finite result sets; live producers and subscriptions are not supported yet.</p>
+    </article>
+    <article>
+      <h3>Can other languages call a blood-rpc server?</h3>
+      <p>Yes. Blood clients share the procedure <code>const</code> directly. Any other language can call <code>POST /rpc</code> with JSON-RPC 2.0, use the native <code>/rpc/{name}</code> endpoints, or generate a client from the OpenAPI 3.1 document at <code>/openapi.json</code>.</p>
+    </article>
+    <article>
+      <h3>What do I need to run blood-rpc?</h3>
+      <p>You need Blood 0.0.23 or later. blood-rpc is v0.2.0 and early pre-alpha, so it is not recommended for production yet.</p>
+    </article>
+    <article>
+      <h3>How does validation work?</h3>
+      <p>The type system is the validator. Refined types such as <code>Title</code> are checked before a handler runs, and invalid input becomes JSON-RPC <code>-32602 Invalid params</code> with the typed <code>rpc.Error</code> preserved in <code>error.data</code>.</p>
+    </article>
+  </div>
+</section>
+
 <section class="consent">
   <div class="wrap split">
     <div>
@@ -346,7 +498,7 @@ api.<span class="function">stream</span>(TICKS, <span class="type">Count</span> 
     <footer>
       <div class="wrap">
         <p>🩸 Site and framework written in <a href="https://blood-lang.org">Blood</a>. Sweat and tears not included.</p>
-        <p><a href="https://github.com/kulterryan/blood-rpc/blob/main/LICENSE">MIT licensed</a> · <a href="https://github.com/kulterryan/blood-rpc/tree/v0.2.0">v0.2.0</a></p>
+        <p><a href="./#benchmarks">Benchmarks</a> · <a href="./#faq">FAQ</a> · <a href="./guide/">Guide</a> · <a href="https://github.com/kulterryan/blood-rpc/blob/main/LICENSE">MIT licensed</a> · <a href="https://github.com/kulterryan/blood-rpc/tree/v0.2.0">v0.2.0</a></p>
       </div>
     </footer>
   </body>

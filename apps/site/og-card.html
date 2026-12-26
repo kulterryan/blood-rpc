@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: 'Go Mono'; src: url('public/fonts/go-mono-bold.woff2') format('woff2'); font-weight: 700; }
+  @font-face { font-family: 'Atkinson Next'; src: url('public/fonts/atkinson-next.woff2') format('woff2'); font-weight: 200 800; }
+  @font-face { font-family: 'Atkinson Mono'; src: url('public/fonts/atkinson-mono.woff2') format('woff2'); font-weight: 200 800; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; }
+  body {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1.08fr 0.92fr;
+    gap: 44px;
+    align-items: center;
+    padding: 58px 64px 54px;
+    background:
+      radial-gradient(560px 380px at 4% -8%, rgba(196, 18, 43, 0.55), transparent 68%),
+      linear-gradient(150deg, #1a0508 0%, #0d0205 52%, #0a0204 100%);
+    color: #f6e9e6;
+    font-family: 'Atkinson Next', system-ui, sans-serif;
+  }
+  body::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(255, 59, 71, 0.13) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 59, 71, 0.13) 1px, transparent 1px);
+    background-size: 32px 32px;
+    -webkit-mask-image: radial-gradient(ellipse 70% 80% at 8% 0%, #000 0%, transparent 74%);
+    mask-image: radial-gradient(ellipse 70% 80% at 8% 0%, #000 0%, transparent 74%);
+    pointer-events: none;
+  }
+  .left, .right { position: relative; z-index: 1; min-width: 0; }
+  .brand { display: flex; align-items: center; gap: 12px; color: #ff8a93; font: 700 14px/1 'Go Mono', monospace; letter-spacing: 0.14em; text-transform: uppercase; }
+  .brand svg { width: 22px; height: 30px; color: #ff3b47; }
+  h1 { margin: 22px 0 0; font: 700 108px/0.95 'Go Mono', monospace; letter-spacing: -0.05em; color: #fdeeea; }
+  .pill { display: inline-flex; margin-top: 26px; padding: 10px 20px; border: 2px solid #ff3b47; border-radius: 999px; background: linear-gradient(180deg, #3a0a10, #1e0509); color: #fdeeea; font-weight: 700; font-size: 21px; box-shadow: 0 0 26px rgba(255, 59, 71, 0.35); }
+  ul { margin: 28px 0 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+  li { display: flex; align-items: center; gap: 11px; color: #c9b8b7; font-size: 19px; }
+  li svg { width: 18px; height: 18px; flex: none; color: #ff3b47; }
+  .url { margin-top: 30px; color: #8f7b7d; font: 400 16px/1 'Atkinson Mono', monospace; }
+  .panel { padding: 22px; border: 2px solid transparent; border-radius: 24px; background: linear-gradient(180deg, #22080d 0%, #120406 100%) padding-box, linear-gradient(180deg, rgba(255, 95, 105, 0.85), rgba(255, 59, 71, 0.22)) border-box; box-shadow: 0 0 50px rgba(255, 59, 71, 0.16); }
+  .dots { display: flex; gap: 7px; margin-bottom: 16px; }
+  .dots i { width: 10px; height: 10px; border-radius: 50%; background: #4a1920; }
+  .dots i:first-child { background: #ff3b47; }
+  .code { padding: 18px 18px 20px; border: 1px solid rgba(255, 90, 100, 0.2); border-radius: 14px; background: #100407; font: 400 14.5px/1.7 'Atkinson Mono', monospace; overflow-wrap: anywhere; }
+  .prompt { color: #ff8a93; }
+  .str { color: #9fe3a8; }
+  .key { color: #7cc7ff; }
+  .num { color: #ffc77a; }
+  .out { margin-top: 14px; padding-top: 14px; border-top: 1px solid rgba(255, 90, 100, 0.18); color: #c9b8b7; }
+  .badge { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; padding: 14px 16px; border: 1px solid rgba(255, 90, 100, 0.22); border-radius: 12px; background: rgba(255, 59, 71, 0.07); }
+  .badge b { color: #ff3b47; font: 700 21px/1 'Go Mono', monospace; }
+  .badge span { color: #b9a5a6; font-size: 14px; }
+</style>
+</head>
+<body>
+  <div class="left">
+    <div class="brand">
+      <svg viewBox="0 0 20 27" aria-hidden="true"><path d="M10 0c3.500 6.500 10 12 10 17a10 10 0 0 1-20 0C0 12 6.500 6.500 10 0Z" fill="currentColor"/></svg>
+      Typed RPC for Blood
+    </div>
+    <h1>blood-rpc</h1>
+    <div class="pill">Typed JSON-RPC 2.0 + SSE for Blood</div>
+    <ul>
+      <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="m7.4 12.2 3.1 3.1 6.1-6.5" fill="none" stroke="#120406" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>One const, server and client</li>
+      <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="m7.4 12.2 3.1 3.1 6.1-6.5" fill="none" stroke="#120406" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>No code generation</li>
+      <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="m7.4 12.2 3.1 3.1 6.1-6.5" fill="none" stroke="#120406" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>Typed SSE streams and OpenAPI 3.1</li>
+    </ul>
+    <div class="url">github.com/kulterryan/blood-rpc</div>
+  </div>
+  <div class="right">
+    <div class="panel">
+      <div class="dots"><i></i><i></i><i></i></div>
+      <div class="code">
+        <div><span class="prompt">$</span> curl --json <span class="str">'{"jsonrpc":"2.0",</span></div>
+        <div><span class="str">&nbsp;&nbsp;"method":"greet",</span></div>
+        <div><span class="str">&nbsp;&nbsp;"params":{"name":"ada"},"id":1}'</span></div>
+        <div><span class="prompt">&nbsp;&nbsp;</span> http://127.0.0.1:7373/rpc</div>
+        <div class="out"><span class="key">{"jsonrpc":"2.0",</span></div>
+        <div class="out" style="margin-top:0;padding-top:0;border:0"><span class="key">&nbsp;"result":"hi ada",</span><span class="num">"id":1}</span></div>
+      </div>
+      <div class="badge">
+        <b>JSON-RPC 2.0</b>
+        <span>batches · notifications · SSE</span>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

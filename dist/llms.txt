@@ -1,0 +1,16 @@
+# blood-rpc
+
+> A small typed RPC framework for Blood: JSON-RPC 2.0 over HTTP, typed SSE streams, one type shared by server and client, no code generation.
+
+blood-rpc is v0.2.0 and early pre-alpha. Every page has a Markdown twin: use `/index.md` for the home page and `/guide.md` (or `/guide/index.md`) for the guide. Servers that support content negotiation also return Markdown when a client sends `Accept: text/markdown`.
+
+## Pages
+
+- [Home](https://blood-rpc-web.workers.dev/index.md): Typed JSON-RPC 2.0 and SSE for Blood, with features, benchmarks, code examples and FAQ.
+- [Guide](https://blood-rpc-web.workers.dev/guide/index.md): Install blood-rpc and write typed procedures, handlers, clients, SSE streams and tests in Blood.
+
+## Optional
+
+- [Full site content in one file](https://blood-rpc-web.workers.dev/llms-full.txt): Both pages in a single Markdown file.
+- [GitHub repository](https://github.com/kulterryan/blood-rpc): Source, issues and examples.
+- [Benchmark results](https://github.com/kulterryan/blood-rpc/blob/main/blood-bench/results/latest.md): Full HTTP benchmark tables and methodology.

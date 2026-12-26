@@ -59,16 +59,35 @@ pub fn render_guide(readme: str) -> (str, str) fails { Broken } {
                 for line in text.lines() {
                     if line.starts_with("## ") { toc.push(toc_entry(md.to_html(line))) }
                 }
-                let html = md.to_html(text.replace("](examples/", "]($REPO/blob/main/examples/"))
+                let html = md.to_html(text
+                    .replace("](examples/", "]($REPO/blob/main/examples/")
+                    .replace("](CONTRIBUTING.md)", "]($REPO/blob/main/CONTRIBUTING.md)")
+                    .replace("](blood-bench/README.md)", "]($REPO/blob/main/blood-bench/README.md)")
+                    .replace("](blood-bench)", "]($REPO/tree/main/blood-bench)"))
                 article.push(html
                     .replace("<table>", "<div class=\"scroll\" tabindex=\"0\"><table>")
                     .replace("</table>", "</table></div>")
                     .replace("<blockquote>\n<p>[!WARNING]\n", "<aside class=\"warning\"><p>")
-                    .replace("</blockquote>", "</aside>"))
+                    .replace("</blockquote>", "</aside>")
+                    // GitHub keeps a leading dash where an emoji heading starts; our guide ids do not.
+                    .replace("href=\"#-streaming\"", "href=\"#streaming\""))
             }
         }
     }
     (toc, article)
+}
+
+/// The README's guide section as standalone Markdown, with absolute links.
+pub fn guide_markdown(readme: str) -> str fails { Broken } {
+    let start = readme.find("## 🩸 First drop") ?? fail Broken { why: "README.md has no \"First drop\" section" }
+    let body = readme[start..]
+    let end = body.find("\n---\n") ?? fail Broken { why: "README.md has no closing `---`" }
+    body[..end].trim().clone()
+        .replace("](examples/", "]($REPO/blob/main/examples/")
+        .replace("](CONTRIBUTING.md)", "]($REPO/blob/main/CONTRIBUTING.md)")
+        .replace("](blood-bench/README.md)", "]($REPO/blob/main/blood-bench/README.md)")
+        .replace("](blood-bench)", "]($REPO/tree/main/blood-bench)")
+        .replace("](#-streaming)", "](${ORIGIN}/guide/#streaming)")
 }
 
 /// `<h2 id="install">💉 Install</h2>` as a link to it, without the emoji.

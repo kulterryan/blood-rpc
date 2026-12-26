@@ -16,6 +16,42 @@ pub fn values(results: str) -> Vec<(str, str)> fails { Broken } {
     ]
 }
 
+/// The benchmark table for the Markdown home page.
+pub fn markdown_table(results: str) -> str fails { Broken } {
+    let doc = parse(results)?
+    let out = "| Scenario | blood-rpc req/s | Elysia req/s | Hono req/s | blood-rpc p50 | blood-rpc p99 | blood-rpc peak RSS |\n|---|---:|---:|---:|---:|---:|---:|\n"
+    for (scenario, name) in [("get", "todos.get"), ("add", "todos.add"), ("update", "todos.finish"), ("list", "todos.list")] {
+        let blood = stats(doc, "blood", scenario)?
+        let elysia = stats(doc, "elysia", scenario)?
+        let hono = stats(doc, "hono", scenario)?
+        out.push("| `$name` | ${commas(blood.rps)} | ${commas(elysia.rps)} | ${commas(hono.rps)} | ${fixed(blood.p50, 3)} ms | ${fixed(blood.p99, 3)} ms | ${fixed(blood.rss, 1)} MB |\n")
+    }
+    out
+}
+
+priv struct Stats {
+    priv rps: f64,
+    priv p50: f64,
+    priv p99: f64,
+    priv rss: f64,
+}
+
+priv fn stats(doc: std.json.Value, key: str, scenario: str) -> Stats fails { Broken } {
+    let targets = field(doc, "targets", "results")?
+    let target_path = "results.targets.$key"
+    let target = field(targets, key, "results.targets")?
+    let rss = number(field(target, "peakRssMb", target_path)?, "$target_path.peakRssMb")?
+    let scenarios = field(target, "scenarios", target_path)?
+    let scenario_path = "$target_path.scenarios.$scenario"
+    let s = field(scenarios, scenario, "$target_path.scenarios")?
+    let rps = number(field(s, "rps", scenario_path)?, "$scenario_path.rps")?
+    let latency = field(s, "latencyMs", scenario_path)?
+    let latency_path = "$scenario_path.latencyMs"
+    let p50 = number(field(latency, "p50", latency_path)?, "$latency_path.p50")?
+    let p99 = number(field(latency, "p99", latency_path)?, "$latency_path.p99")?
+    Stats { rps, p50, p99, rss }
+}
+
 /// `x` with `places` digits after the point.
 pub fn fixed(x: f64, places: u64) -> str { std.text.fmt_f64_fixed(x, places) }
 

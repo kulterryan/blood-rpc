@@ -61,9 +61,9 @@
   </svg>
   <div class="wrap">
     <div class="pitch">
-      <h1>blood-rpc</h1>
+      <h1>blood-rpc <span class="vh">— typed JSON-RPC 2.0 and SSE RPC framework for Blood</span></h1>
       <p class="pill"><svg class="icon" aria-hidden="true"><use href="#i-drop"/></svg>Typed JSON-RPC 2.0 + SSE for Blood</p>
-      <p class="lede">A small RPC framework for <a href="https://blood-lang.org">Blood</a>. One type. Server and client. Same bloodline. Speaks JSON-RPC 2.0 with typed SSE streams, benchmarked head to head against 13 other frameworks.</p>
+      <p class="lede">blood-rpc is a small typed RPC framework for <a href="https://blood-lang.org">Blood</a>. One type. Server and client. Same bloodline. It speaks JSON-RPC 2.0 with typed SSE streams and is benchmarked head to head against 13 other frameworks.</p>
       <div class="actions">
         <a class="button" href="guide/#install">Install v0.2.0</a>
         <a class="button quiet" href="https://github.com/kulterryan/blood-rpc">View on GitHub</a>
@@ -125,7 +125,7 @@
 
 <section class="benchmarks" id="benchmarks">
   <div class="wrap">
-    <h2>Every framework, same endpoints</h2>
+    <h2><span class="vh">blood-rpc benchmarks: </span>Every framework, same endpoints</h2>
     <p>Fourteen targets, one todo API over JSON-RPC 2.0 at <code>POST /rpc</code>, identical contracts checked before every run. Requests per second, higher is better. The load generator shares the machine, so read these as comparative, not as maximum capacity. <a href="https://github.com/kulterryan/blood-rpc/tree/main/blood-bench">How it's measured</a></p>
     <div class="charts">{{bench_charts}}</div>
   </div>
@@ -216,6 +216,37 @@
     <div><dt><b>GET</b> /rpc/{name}?input={json}</dt><dd>Native convenience: calls a query or stream. Mutations refuse <code>GET</code>.</dd></div>
     <div><dt><b>GET</b> /openapi.json</dt><dd>OpenAPI 3.1 covering <code>/rpc</code> and the native path endpoints, ready for the OpenAPI tools of your language.</dd></div>
   </dl>
+</section>
+
+<section class="wrap faq" id="faq">
+  <h2>blood-rpc FAQ</h2>
+  <p>Short answers about what blood-rpc is, how it speaks JSON-RPC 2.0, and what it can do today.</p>
+  <div class="faq-list">
+    <article>
+      <h3>What is blood-rpc?</h3>
+      <p>blood-rpc is a small typed RPC framework for the Blood programming language, in the spirit of Elysia. A procedure is a <code>const</code> shared by the server and the client, so their types cannot disagree and no code generation is needed.</p>
+    </article>
+    <article>
+      <h3>Does blood-rpc speak JSON-RPC 2.0?</h3>
+      <p>Yes. The canonical endpoint is <code>POST /rpc</code>, with standard method calls, batches, notifications and integer error codes. Typed <code>rpc.Error</code> details are preserved in <code>error.data</code>, and an OpenAPI 3.1 document is available at <code>/openapi.json</code>.</p>
+    </article>
+    <article>
+      <h3>Does blood-rpc support streaming?</h3>
+      <p>Yes. A <code>stream</code> procedure emits typed items as Server-Sent Events (SSE). <code>api.collect</code> waits for the whole stream, while <code>api.stream</code> passes each item to a callback. Streaming is currently buffered for finite result sets; live producers and subscriptions are not supported yet.</p>
+    </article>
+    <article>
+      <h3>Can other languages call a blood-rpc server?</h3>
+      <p>Yes. Blood clients share the procedure <code>const</code> directly. Any other language can call <code>POST /rpc</code> with JSON-RPC 2.0, use the native <code>/rpc/{name}</code> endpoints, or generate a client from the OpenAPI 3.1 document at <code>/openapi.json</code>.</p>
+    </article>
+    <article>
+      <h3>What do I need to run blood-rpc?</h3>
+      <p>You need Blood 0.0.23 or later. blood-rpc is v0.2.0 and early pre-alpha, so it is not recommended for production yet.</p>
+    </article>
+    <article>
+      <h3>How does validation work?</h3>
+      <p>The type system is the validator. Refined types such as <code>Title</code> are checked before a handler runs, and invalid input becomes JSON-RPC <code>-32602 Invalid params</code> with the typed <code>rpc.Error</code> preserved in <code>error.data</code>.</p>
+    </article>
+  </div>
 </section>
 
 <section class="consent">

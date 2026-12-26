@@ -5,9 +5,43 @@ priv layer Files: http.App needs { std.sys.Fs } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {}
     fn handle(mut req: http.Request) -> http.Response {
         let path = std.bytes.to_str(req.path()) ?? return http.Response.text(400, "the path isn't UTF-8")
+        let accept = req.header("Accept") ?? ""
+        if site.prefers_markdown(accept) {
+            if site.page_markdown(path) is .Some(md) {
+                let text = try { std.sys.Fs.read_text("${site.OUT}/$md")? } catch {
+                    _ => return http.Response.text(500, "the Markdown twin is missing")
+                }
+                let canonical = if md == "index.md" { "${site.ORIGIN}/" } else { "${site.ORIGIN}/guide/" }
+                return markdown_response(text, canonical)
+            }
+        }
         let root = std.path.OsPath.from_str(site.OUT)
-        http.open_static_file(root, path, req).into_response(16_000_000)
+        let res = http.open_static_file(root, path, req).into_response(16_000_000)
+        if path.ends_with(".md") {
+            res = res.with_content_type("text/markdown; charset=utf-8").with_added_header("Vary", "Accept")
+            if site.canonical_for_markdown(path) is .Some(canonical) {
+                res = res.with_added_header("Link", "<$canonical>; rel=\"canonical\"")
+            }
+            res = res.with_added_header("X-Robots-Tag", "noindex")
+        } else if path.ends_with("llms.txt") {
+            res = res.with_content_type("text/plain; charset=utf-8").with_added_header("Vary", "Accept")
+        } else if site.page_markdown(path) is .Some(md) {
+            res = res
+                .with_added_header("Vary", "Accept")
+                .with_added_header("Link", "<${site.ORIGIN}/$md>; rel=\"alternate\"; type=\"text/markdown\"")
+                .with_added_header("Link", "<${site.ORIGIN}/llms.txt>; rel=\"describedby\"; type=\"text/plain\"")
+        }
+        res
     }
+}
+
+priv fn markdown_response(move text: str, canonical: str) -> http.Response {
+    http.Response.text(200, text)
+        .with_content_type("text/markdown; charset=utf-8")
+        .with_added_header("Vary", "Accept")
+        .with_added_header("Link", "<$canonical>; rel=\"canonical\"")
+        .with_added_header("Link", "<${site.ORIGIN}/llms.txt>; rel=\"describedby\"; type=\"text/plain\"")
+        .with_added_header("X-Robots-Tag", "noindex")
 }
 
 pub fn main() fails { std.sys.IoError, std.Malformed, site.Broken, http.RouteConflict } {
