@@ -169,40 +169,68 @@ pub fn Router.calls(r: Router, prefix: str) -> bool {
     }
 }
 
-/// One single-call answer: JSON text, or the frames of a stream.
+/// One single-call answer: JSON text, the frames of a stream, or no procedure by that name.
 priv enum Answer {
     Reply(str),
     Stream(Vec<str>),
+    Missing,
 }
 
 /// Calls the procedure `name` with JSON `input` (empty means `{}`) and returns its JSON output.
 /// `read_only` refuses mutations. Streams stay for [[serve_call]].
 pub fn dispatch(req: http.Request, name: str, input: str, read_only: bool = false) -> str needs { App } fails { Error } {
-    let json = if input.is_empty() { "{}" } else { input.clone() }
-    let r = Router { job: .Batch { name: name.clone(), input: json, read_only } }
-    App.routes(mut r, req)?
-    r.reply ?? fail not_found("no procedure named `$name`")
+    match call_batch(req, name, input, read_only)? {
+        .Reply(json) => json,
+        .Missing => fail not_found("no procedure named `$name`"),
+        .Stream(_) => fail bad_request("`$name` is a stream: call it on its own"),
+    }
 }
 
 /// Calls `name` with JSON `input` for one HTTP request. An ordinary procedure answers [[Answer.Reply]]
 /// with its JSON output; a stream answers [[Answer.Stream]] with its Server-Sent Event frames.
 /// Errors raised by validation, guards or a handler before streaming still fail with [[Error]].
 priv fn serve_call(req: http.Request, name: str, input: str, read_only: bool = false) -> Answer needs { App } fails { Error } {
+    match call_serve(req, name, input, read_only)? {
+        .Missing => fail not_found("no procedure named `$name`"),
+        .Reply(json) => .Reply(json),
+        .Stream(frames) => .Stream(frames),
+    }
+}
+
+/// One procedure call that may return a reply, stream, or [[Answer.Missing]]. Does not turn a
+/// missing method into a domain error so JSON-RPC can answer `-32601 Method not found`.
+priv fn call_batch(req: http.Request, name: str, input: str, read_only: bool = false) -> Answer needs { App } fails { Error } {
+    let json = if input.is_empty() { "{}" } else { input.clone() }
+    let r = Router { job: .Batch { name: name.clone(), input: json, read_only } }
+    App.routes(mut r, req)?
+    match r.reply {
+        .Some(json) => .Reply(json),
+        .None => .Missing,
+    }
+}
+
+/// Like [[call_batch]] for a single HTTP call; streams answer [[Answer.Stream]].
+priv fn call_serve(req: http.Request, name: str, input: str, read_only: bool = false) -> Answer needs { App } fails { Error } {
     let json = if input.is_empty() { "{}" } else { input.clone() }
     let r = Router { job: .Serve { name: name.clone(), input: json, read_only } }
     App.routes(mut r, req)?
     match r.events {
-        .Some(frames) => Answer.Stream(move frames),
-        .None => Answer.Reply(r.reply ?? fail not_found("no procedure named `$name`")),
+        .Some(frames) => .Stream(move frames),
+        .None => match r.reply {
+            .Some(json) => .Reply(json),
+            .None => .Missing,
+        },
     }
 }
 
-/// Every procedure of the app, in the order `routes` lists them. Fails if two share a name.
+/// Every procedure of the app, in the order `routes` lists them. Fails if two share a name, or if
+/// one uses the `rpc.` prefix reserved by JSON-RPC 2.0 for system extensions.
 pub fn contract() -> Vec<Endpoint> needs { App } fails { Error } {
     let r = Router { job: .Describe }
     App.routes(mut r, blank_request())?
     let seen: Set<str> = Set.new()
     for e in r.endpoints {
+        if e.name.starts_with("rpc.") { fail internal_error("`${e.name}` uses the reserved `rpc.` prefix") }
         if !seen.insert(e.name.clone()) { fail internal_error("two procedures are named `${e.name}`") }
     }
     r.endpoints

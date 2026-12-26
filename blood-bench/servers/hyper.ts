@@ -1,5 +1,5 @@
-// Hyper CRUD benchmark server. Run with `bun run servers/hyper.ts`.
-// Uses vendored @hyper/core v1.5.0 source and mirrors the Blood RPC contract.
+// Hyper benchmark server for the todo CRUD JSON-RPC 2.0 contract. Run with `bun run servers/hyper.ts`.
+// Uses vendored @hyper/core v1.5.0 source and mirrors the Blood JSON-RPC contract.
 import * as v from 'valibot'
 import {
 	Hyper,
@@ -10,6 +10,12 @@ import {
 const PORT = 4113
 const SEED_COUNT = 100
 const MAX_TODOS = 200
+
+const PARSE_ERROR = -32700
+const INVALID_REQUEST = -32600
+const METHOD_NOT_FOUND = -32601
+const INVALID_PARAMS = -32602
+const NOT_FOUND = -32004
 
 type Todo = {
 	id: number
@@ -34,8 +40,32 @@ function reset() {
 	return { count: SEED_COUNT }
 }
 
-function notFound() {
-	return Response.json({ error: 'not found' }, { status: 404 })
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+const hasOwn = (value: object, key: string): boolean =>
+	Object.prototype.hasOwnProperty.call(value, key)
+
+function rpcResultBody(id: unknown, result: unknown) {
+	return { jsonrpc: '2.0', result, id }
+}
+
+function rpcErrorBody(id: unknown, code: number, message: string) {
+	return { jsonrpc: '2.0', error: { code, message }, id }
+}
+
+type Outcome =
+	| { ok: true; result: unknown; stream?: undefined }
+	| { ok: true; stream: Todo[]; result?: undefined }
+	| { ok: false; code: number; message: string }
+
+function invalidParams(): Outcome {
+	return { ok: false, code: INVALID_PARAMS, message: 'Invalid params' }
+}
+
+function notFound(): Outcome {
+	return { ok: false, code: NOT_FOUND, message: 'Not found' }
 }
 
 function sseResponse(items: Todo[]) {
@@ -57,87 +87,122 @@ function sseResponse(items: Todo[]) {
 	})
 }
 
-function parseJsonInput(input: string): unknown {
-	try {
-		return JSON.parse(input) as unknown
-	} catch {
-		return null
-	}
-}
+const rpcRequestSchema = v.object({
+	jsonrpc: v.literal('2.0'),
+	method: v.string(),
+	params: v.optional(v.custom<Record<string, unknown>>(isRecord)),
+	id: v.optional(v.union([v.string(), v.number(), v.null()])),
+})
+
+const emptyParamsSchema = v.object({})
 
 const idSchema = v.pipe(v.number(), v.integer(), v.minValue(0))
 
-const listInputSchema = v.object({
+const filterParamsSchema = v.object({
 	done: v.optional(v.nullable(v.boolean())),
 })
 
-const watchInputSchema = listInputSchema
-
-const getInputSchema = v.object({ id: idSchema })
-const addInputSchema = v.object({
+const getParamsSchema = v.object({ id: idSchema })
+const addParamsSchema = v.object({
 	title: v.pipe(v.string(), v.minLength(1), v.maxLength(100)),
 })
-const finishInputSchema = v.object({ id: idSchema })
+const finishParamsSchema = v.object({ id: idSchema })
 
-const listQuerySchema = v.pipe(
-	v.object({ input: v.string() }),
-	v.transform((query) => parseJsonInput(query.input)),
-	listInputSchema,
-)
+function parseFilter(params: unknown): { ok: true; done: boolean | null } | { ok: false } {
+	const parsed = v.safeParse(filterParamsSchema, params)
+	if (!parsed.success) return { ok: false }
+	const done = parsed.output.done
+	return { ok: true, done: done === undefined || done === null ? null : done }
+}
 
-const getQuerySchema = v.pipe(
-	v.object({ input: v.string() }),
-	v.transform((query) => parseJsonInput(query.input)),
-	getInputSchema,
-)
+function dispatch(method: string, params: Record<string, unknown>): Outcome {
+	switch (method) {
+		case 'todos.list': {
+			const filter = parseFilter(params)
+			if (!filter.ok) return invalidParams()
+			return {
+				ok: true,
+				result:
+					filter.done === null
+						? todos
+						: todos.filter((todo) => todo.done === filter.done)
+			}
+		}
+		case 'todos.get': {
+			const parsed = v.safeParse(getParamsSchema, params)
+			if (!parsed.success) return invalidParams()
+			const todo = todos.find((item) => item.id === parsed.output.id)
+			if (todo === undefined) return notFound()
+			return { ok: true, result: todo }
+		}
+		case 'todos.add': {
+			const parsed = v.safeParse(addParamsSchema, params)
+			if (!parsed.success) return invalidParams()
+			const todo: Todo = { id: nextId, title: parsed.output.title, done: false }
+			nextId++
+			if (todos.length < MAX_TODOS) todos.push(todo)
+			else todos[(todo.id - 1) % MAX_TODOS] = todo
+			return { ok: true, result: todo }
+		}
+		case 'todos.finish': {
+			const parsed = v.safeParse(finishParamsSchema, params)
+			if (!parsed.success) return invalidParams()
+			const index = todos.findIndex((item) => item.id === parsed.output.id)
+			if (index === -1) return notFound()
+			const updated: Todo = { ...todos[index]!, done: true }
+			todos[index] = updated
+			return { ok: true, result: updated }
+		}
+		case 'todos.reset': {
+			const parsed = v.safeParse(emptyParamsSchema, params)
+			if (!parsed.success) return invalidParams()
+			return { ok: true, result: reset() }
+		}
+		case 'todos.watch': {
+			const filter = parseFilter(params)
+			if (!filter.ok) return invalidParams()
+			const items =
+				filter.done === null ? todos : todos.filter((todo) => todo.done === filter.done)
+			return { ok: true, stream: items }
+		}
+		default:
+			return { ok: false, code: METHOD_NOT_FOUND, message: 'Method not found' }
+	}
+}
 
 const app = new Hyper({
 	security: MINIMAL_SECURITY,
 	formatError(error: HyperError) {
-		const status =
-			error.code === 'validation_failed' || error.code === 'invalid_json'
-				? 422
-				: error.status
-		const message = status === 422 ? 'invalid input' : error.message
-		return Response.json({ error: message }, { status })
+		if (error.code === 'invalid_json') {
+			return Response.json(rpcErrorBody(null, PARSE_ERROR, 'Parse error'))
+		}
+		if (error.code === 'validation_failed') {
+			return Response.json(rpcErrorBody(null, INVALID_REQUEST, 'Invalid Request'))
+		}
+		return Response.json(
+			{ error: error.code ?? error.message },
+			{ status: error.status }
+		)
 	},
 })
 
-app.get('/rpc/todos.list', { query: listQuerySchema }, ({ query }) => {
-	const done = query.done
-	if (done === undefined || done === null) return todos
-	return todos.filter((todo) => todo.done === done)
-})
+app.post('/rpc', { body: rpcRequestSchema }, ({ body }) => {
+	const params = body.params ?? {}
+	const outcome = dispatch(body.method, params)
 
-app.get('/rpc/todos.get', { query: getQuerySchema }, ({ query }) => {
-	const todo = todos.find((item) => item.id === query.id)
-	if (todo === undefined) return notFound()
-	return todo
-})
+	if (!hasOwn(body, 'id')) {
+		return new Response(null, { status: 204 })
+	}
 
-app.post('/rpc/todos.watch', { body: watchInputSchema }, ({ body }) => {
-	const done = body.done
-	const items = done === undefined || done === null ? todos : todos.filter((todo) => todo.done === done)
-	return sseResponse(items)
+	const id = body.id ?? null
+	if (!outcome.ok) {
+		return Response.json(rpcErrorBody(id, outcome.code, outcome.message))
+	}
+	if (outcome.stream) {
+		return sseResponse(outcome.stream)
+	}
+	return Response.json(rpcResultBody(id, outcome.result))
 })
-
-app.post('/rpc/todos.add', { body: addInputSchema }, ({ body }) => {
-	const todo: Todo = { id: nextId, title: body.title, done: false }
-	nextId++
-	if (todos.length < MAX_TODOS) todos.push(todo)
-	else todos[(todo.id - 1) % MAX_TODOS] = todo
-	return todo
-})
-
-app.post('/rpc/todos.finish', { body: finishInputSchema }, ({ body }) => {
-	const index = todos.findIndex((item) => item.id === body.id)
-	if (index === -1) return notFound()
-	const updated: Todo = { ...todos[index]!, done: true }
-	todos[index] = updated
-	return updated
-})
-
-app.post('/rpc/todos.reset', () => reset())
 
 app.listen({
 	port: PORT,

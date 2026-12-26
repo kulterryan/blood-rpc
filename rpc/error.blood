@@ -26,7 +26,8 @@ pub enum Code {
     Unavailable,
 }
 
-/// The HTTP status of `code`.
+/// The HTTP status of `code`. Used by the native HTTP convenience endpoints; JSON-RPC calls carry
+/// their error in the JSON-RPC `error` object instead.
 pub fn Code.status(code: Code) -> u16 {
     match code {
         .BadRequest => 400,
@@ -38,6 +39,55 @@ pub fn Code.status(code: Code) -> u16 {
         .TooManyRequests => 429,
         .Internal => 500,
         .Unavailable => 503,
+    }
+}
+
+/// JSON-RPC 2.0 predefined error codes.
+pub const PARSE_ERROR: i64 = -32700
+pub const INVALID_REQUEST: i64 = -32600
+pub const METHOD_NOT_FOUND: i64 = -32601
+pub const INVALID_PARAMS: i64 = -32602
+pub const INTERNAL_ERROR: i64 = -32603
+
+/// The JSON-RPC error code for `code`. Standard codes are used where they fit; server errors
+/// share the implementation-defined range `-32000..-32099`. The original [[Error]] travels in
+/// `error.data`, so clients recover the exact domain code and message.
+pub fn Code.rpc_code(code: Code) -> i64 {
+    match code {
+        .BadRequest => INVALID_REQUEST,
+        .Unauthorized => -32001,
+        .Forbidden => -32003,
+        .NotFound => -32004,
+        .Conflict => -32009,
+        .InvalidInput => INVALID_PARAMS,
+        .TooManyRequests => -32029,
+        .Internal => INTERNAL_ERROR,
+        .Unavailable => -32053,
+    }
+}
+
+/// The closest [[Code]] for a JSON-RPC error code from the wire.
+pub fn Code.from_rpc_code(code: i64) -> Code {
+    if code == PARSE_ERROR || code == INVALID_REQUEST {
+        .BadRequest
+    } else if code == INVALID_PARAMS {
+        .InvalidInput
+    } else if code == INTERNAL_ERROR {
+        .Internal
+    } else if code == -32001 {
+        .Unauthorized
+    } else if code == -32003 {
+        .Forbidden
+    } else if code == -32004 || code == METHOD_NOT_FOUND {
+        .NotFound
+    } else if code == -32009 {
+        .Conflict
+    } else if code == -32029 {
+        .TooManyRequests
+    } else if code == -32053 {
+        .Unavailable
+    } else {
+        .Internal
     }
 }
 

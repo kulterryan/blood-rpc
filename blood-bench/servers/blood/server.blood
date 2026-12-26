@@ -1,4 +1,4 @@
-/// Blood RPC benchmark server: a small todo CRUD API on port 4101.
+/// Blood RPC benchmark server: a small todo CRUD API over canonical JSON-RPC 2.0 (`POST /rpc`) on port 4101.
 namespace bench
 
 pub const PORT: u16 = 4101

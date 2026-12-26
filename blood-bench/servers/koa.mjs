@@ -1,5 +1,5 @@
 // Koa benchmark server. Run with `node servers/koa.mjs`.
-// Implements the shared CRUD RPC benchmark contract.
+// Implements the shared JSON-RPC 2.0 CRUD benchmark contract on POST /rpc.
 import Koa from 'koa'
 import Router from '@koa/router'
 import { bodyParser } from '@koa/bodyparser'
@@ -8,6 +8,12 @@ import { Readable } from 'node:stream'
 const PORT = 4110
 const SEED_COUNT = 100
 const MAX_TODOS = 200
+
+const PARSE_ERROR = -32700
+const INVALID_REQUEST = -32600
+const METHOD_NOT_FOUND = -32601
+const INVALID_PARAMS = -32602
+const NOT_FOUND = -32004
 
 function seedTodos() {
 	const todos = []
@@ -38,27 +44,40 @@ function isValidTitle(value) {
 	return typeof value === 'string' && value.length >= 1 && value.length <= 100
 }
 
-function parseInputObject(raw) {
-	if (typeof raw !== 'string') return null
-	try {
-		const parsed = JSON.parse(raw)
-		return isPlainObject(parsed) ? parsed : null
-	} catch {
-		return null
+const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key)
+
+function rpcResultBody(id, result) {
+	return { jsonrpc: '2.0', result, id }
+}
+
+function rpcErrorBody(id, code, message) {
+	return { jsonrpc: '2.0', error: { code, message }, id }
+}
+
+function parseRpcRequest(value) {
+	if (!isPlainObject(value)) return null
+	if (value.jsonrpc !== '2.0') return null
+	if (typeof value.method !== 'string') return null
+	if (hasOwn(value, 'params') && !isPlainObject(value.params)) return null
+	if (hasOwn(value, 'id')) {
+		const id = value.id
+		if (id !== null && typeof id !== 'string' && typeof id !== 'number') return null
+	}
+	return {
+		idPresent: hasOwn(value, 'id'),
+		id: value.id,
+		method: value.method,
+		params: hasOwn(value, 'params') ? value.params : {}
 	}
 }
 
-function listTodos(input) {
-	if (!isPlainObject(input)) return null
-	const done = input.done
-	if (done === null || done === undefined) return todos.map((t) => ({ ...t }))
-	if (typeof done === 'boolean') return todos.filter((t) => t.done === done).map((t) => ({ ...t }))
-	return null
+function listTodos(done) {
+	if (done === null) return todos.map((t) => ({ ...t }))
+	return todos.filter((t) => t.done === done).map((t) => ({ ...t }))
 }
 
-function getTodo(input) {
-	if (!isPlainObject(input) || !isValidId(input.id)) return null
-	const todo = todos.find((t) => t.id === input.id)
+function getTodo(id) {
+	const todo = todos.find((t) => t.id === id)
 	return todo ? { id: todo.id, title: todo.title, done: todo.done } : null
 }
 
@@ -80,42 +99,72 @@ function finishTodo(id) {
 	return { id: todo.id, title: todo.title, done: todo.done }
 }
 
+function parseFilter(params) {
+	const done = params.done
+	if (done === undefined || done === null) return { ok: true, done: null }
+	if (typeof done === 'boolean') return { ok: true, done }
+	return { ok: false }
+}
+
+function invalidParams() {
+	return { ok: false, code: INVALID_PARAMS, message: 'Invalid params' }
+}
+
+function notFound() {
+	return { ok: false, code: NOT_FOUND, message: 'Not found' }
+}
+
+function dispatch(method, params) {
+	switch (method) {
+		case 'todos.list': {
+			const filter = parseFilter(params)
+			if (!filter.ok) return invalidParams()
+			return { ok: true, result: listTodos(filter.done) }
+		}
+		case 'todos.get': {
+			if (!isValidId(params.id)) return invalidParams()
+			const todo = getTodo(params.id)
+			if (todo === null) return notFound()
+			return { ok: true, result: todo }
+		}
+		case 'todos.add': {
+			if (!isValidTitle(params.title)) return invalidParams()
+			return { ok: true, result: addTodo(params.title) }
+		}
+		case 'todos.finish': {
+			if (!isValidId(params.id)) return invalidParams()
+			const todo = finishTodo(params.id)
+			if (todo === null) return notFound()
+			return { ok: true, result: todo }
+		}
+		case 'todos.reset':
+			return { ok: true, result: resetState() }
+		case 'todos.watch': {
+			const filter = parseFilter(params)
+			if (!filter.ok) return invalidParams()
+			return { ok: true, stream: listTodos(filter.done) }
+		}
+		default:
+			return { ok: false, code: METHOD_NOT_FOUND, message: 'Method not found' }
+	}
+}
+
 const app = new Koa()
 const router = new Router()
 
 app.use(
 	bodyParser({
+		jsonStrict: false,
 		onError(_err, ctx) {
 			ctx.state.invalidBody = true
 		}
 	})
 )
 
-function badInput(ctx) {
-	ctx.status = 422
-	ctx.body = { error: 'invalid input' }
+function sendJson(ctx, body) {
+	ctx.status = 200
+	ctx.body = body
 }
-
-function notFound(ctx) {
-	ctx.status = 404
-	ctx.body = { error: 'not found' }
-}
-
-router.get('/rpc/todos.list', (ctx) => {
-	const input = parseInputObject(ctx.query.input)
-	if (!input) return badInput(ctx)
-	const result = listTodos(input)
-	if (result === null) return badInput(ctx)
-	ctx.body = result
-})
-
-router.get('/rpc/todos.get', (ctx) => {
-	const input = parseInputObject(ctx.query.input)
-	if (!input || !isValidId(input.id)) return badInput(ctx)
-	const todo = getTodo(input)
-	if (todo === null) return notFound(ctx)
-	ctx.body = todo
-})
 
 function* sseFrames(items) {
 	for (const todo of items) {
@@ -123,39 +172,34 @@ function* sseFrames(items) {
 	}
 }
 
-router.post('/rpc/todos.watch', (ctx) => {
-	const body = ctx.request.body
-	if (ctx.state.invalidBody || !isPlainObject(body)) return badInput(ctx)
-	const done = body.done
-	if (done !== undefined && done !== null && typeof done !== 'boolean') return badInput(ctx)
-	const items = typeof done === 'boolean' ? todos.filter((todo) => todo.done === done) : todos
-	ctx.status = 200
-	ctx.set('Content-Type', 'text/event-stream; charset=utf-8')
-	ctx.set('Cache-Control', 'no-cache')
-	ctx.body = Readable.from(sseFrames(items))
-})
-
-router.post('/rpc/todos.add', (ctx) => {
-	const body = ctx.request.body
-	if (ctx.state.invalidBody || !isPlainObject(body) || !isValidTitle(body.title)) {
-		return badInput(ctx)
+router.post('/rpc', (ctx) => {
+	if (ctx.state.invalidBody) {
+		return sendJson(ctx, rpcErrorBody(null, PARSE_ERROR, 'Parse error'))
 	}
-	ctx.body = addTodo(body.title)
-})
 
-router.post('/rpc/todos.finish', (ctx) => {
-	const body = ctx.request.body
-	if (ctx.state.invalidBody || !isPlainObject(body) || !isValidId(body.id)) {
-		return badInput(ctx)
+	const parsed = parseRpcRequest(ctx.request.body)
+	if (parsed === null) {
+		return sendJson(ctx, rpcErrorBody(null, INVALID_REQUEST, 'Invalid Request'))
 	}
-	const todo = finishTodo(body.id)
-	if (todo === null) return notFound(ctx)
-	ctx.body = todo
-})
 
-router.post('/rpc/todos.reset', (ctx) => {
-	if (ctx.state.invalidBody) return badInput(ctx)
-	ctx.body = resetState()
+	const outcome = dispatch(parsed.method, parsed.params)
+
+	if (!parsed.idPresent) {
+		ctx.status = 204
+		return
+	}
+
+	if (!outcome.ok) {
+		return sendJson(ctx, rpcErrorBody(parsed.id, outcome.code, outcome.message))
+	}
+	if (outcome.stream) {
+		ctx.status = 200
+		ctx.set('Content-Type', 'text/event-stream; charset=utf-8')
+		ctx.set('Cache-Control', 'no-cache')
+		ctx.body = Readable.from(sseFrames(outcome.stream))
+		return
+	}
+	return sendJson(ctx, rpcResultBody(parsed.id, outcome.result))
 })
 
 app.use(router.routes())

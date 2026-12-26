@@ -1,4 +1,5 @@
-/// The todo CRUD contract the benchmark relies on, without opening a socket.
+/// The todo CRUD contract the benchmark relies on, over the canonical JSON-RPC 2.0 wire,
+/// without opening a socket.
 namespace bench.bench_tests
 
 priv bundle Stack = { bench.Store.Memory, bench.App.Bench, rpc.Http }
@@ -7,36 +8,147 @@ priv fn text(res: http.TestRes) -> str {
     std.bytes.to_str(res.body.view_of()) ?? ""
 }
 
+priv fn header(res: http.TestRes, name: str) -> Option<str> {
+    for (k, v) in res.headers {
+        if std.text.eq_ignore_ascii_case(k, name) { return .Some(v.clone()) }
+    }
+    .None
+}
+
 priv fn post(target: str, body: str) -> http.TestRes needs { http.Exchange } {
     http.call_exchange(http.TestReq.post(target).header("Content-Type", "application/json").body_text(body))
 }
 
-test "the todos CRUD contract answers reads, writes and errors" {
+priv fn rpc(body: str) -> http.TestRes needs { http.Exchange } {
+    post("/rpc", body)
+}
+
+priv fn call(method: str, params: str, id: str) -> http.TestRes needs { http.Exchange } {
+    rpc("{\"jsonrpc\":\"2.0\",\"method\":\"$method\",\"params\":$params,\"id\":$id}")
+}
+
+test "the todos CRUD contract answers JSON-RPC calls with results" {
     provide { Stack } {
-        let reset = post("/rpc/todos.reset", "{}")
-        assert reset.status == 200 && text(reset) == "{\"count\":100}"
+        let reset = call("todos.reset", "{}", "1")
+        assert reset.status == 200 && text(reset) == "{\"jsonrpc\":\"2.0\",\"result\":{\"count\":100},\"id\":1}"
+        assert (header(reset, "Content-Type") ?? "").starts_with("application/json")
 
-        let list = http.call_exchange(http.TestReq.get("/rpc/todos.list?input=%7B%7D"))
-        assert list.status == 200 && text(list).contains("\"id\":1,")
+        let list = call("todos.list", "{}", "2")
+        let list_text = text(list)
+        assert list.status == 200
+        assert list_text.starts_with("{\"jsonrpc\":\"2.0\",\"result\":[{\"id\":1,\"title\":\"todo 1\",\"done\":false},")
+        assert list_text.ends_with(",{\"id\":100,\"title\":\"todo 100\",\"done\":true}],\"id\":2}")
 
-        let get = http.call_exchange(http.TestReq.get("/rpc/todos.get?input=%7B%22id%22%3A42%7D"))
-        assert get.status == 200 && text(get) == "{\"id\":42,\"title\":\"todo 42\",\"done\":true}"
+        let done_true = call("todos.list", "{\"done\":true}", "3")
+        let done_text = text(done_true)
+        assert done_true.status == 200
+        assert done_text.starts_with("{\"jsonrpc\":\"2.0\",\"result\":[{\"id\":2,\"title\":\"todo 2\",\"done\":true},")
+        assert done_text.ends_with(",{\"id\":100,\"title\":\"todo 100\",\"done\":true}],\"id\":3}")
 
-        let add = post("/rpc/todos.add", "{\"title\":\"buy milk\"}")
-        assert add.status == 200 && text(add) == "{\"id\":101,\"title\":\"buy milk\",\"done\":false}"
+        let get = call("todos.get", "{\"id\":42}", "\"g\"")
+        assert get.status == 200
+        assert text(get) == "{\"jsonrpc\":\"2.0\",\"result\":{\"id\":42,\"title\":\"todo 42\",\"done\":true},\"id\":\"g\"}"
 
-        let fin = post("/rpc/todos.finish", "{\"id\":41}")
-        assert fin.status == 200 && text(fin) == "{\"id\":41,\"title\":\"todo 41\",\"done\":true}"
+        let add = call("todos.add", "{\"title\":\"buy milk\"}", "1")
+        assert add.status == 200
+        assert text(add) == "{\"jsonrpc\":\"2.0\",\"result\":{\"id\":101,\"title\":\"buy milk\",\"done\":false},\"id\":1}"
 
-        let _before_watch = post("/rpc/todos.reset", "{}")
-        let watch = post("/rpc/todos.watch", "{}")
+        let fin = call("todos.finish", "{\"id\":41}", "1")
+        assert fin.status == 200
+        assert text(fin) == "{\"jsonrpc\":\"2.0\",\"result\":{\"id\":41,\"title\":\"todo 41\",\"done\":true},\"id\":1}"
+
+        let _before_watch = call("todos.reset", "{}", "1")
+        let watch = http.call_exchange(
+            http.TestReq.post("/rpc").header("Content-Type", "application/json")
+                .header("Accept", "text/event-stream")
+                .body_text("{\"jsonrpc\":\"2.0\",\"method\":\"todos.watch\",\"params\":{},\"id\":\"w\"}"),
+        )
         assert watch.status == 200
+        assert (header(watch, "Content-Type") ?? "").starts_with("text/event-stream")
         let streamed = text(watch)
         assert streamed.starts_with("event: item\ndata: {\"id\":1,")
         assert streamed.ends_with("event: item\ndata: {\"id\":100,\"title\":\"todo 100\",\"done\":true}\n\n")
-        assert post("/rpc/todos.watch", "{\"done\":\"yes\"}").status == 422
 
-        assert http.call_exchange(http.TestReq.get("/rpc/todos.get?input=%7B%22id%22%3A999999%7D")).status == 404
-        assert post("/rpc/todos.add", "{\"title\":\"\"}").status == 422
+        let bad_watch = call("todos.watch", "{\"done\":\"yes\"}", "4")
+        assert bad_watch.status == 200
+        assert (header(bad_watch, "Content-Type") ?? "").starts_with("application/json")
+        let bad_watch_text = text(bad_watch)
+        assert bad_watch_text.contains("\"code\":-32602")
+        assert bad_watch_text.ends_with("},\"id\":4}")
+    }
+}
+
+test "the bench server maps JSON-RPC protocol and domain errors to standard codes" {
+    provide { Stack } {
+        let missing = call("todos.get", "{\"id\":999999}", "5")
+        assert missing.status == 200
+        assert (header(missing, "Content-Type") ?? "").starts_with("application/json")
+        let missing_text = text(missing)
+        assert missing_text.starts_with("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32004,")
+        assert missing_text.contains("\"data\":{\"code\":\"not_found\",")
+        assert missing_text.ends_with("},\"id\":5}")
+
+        let empty_title = call("todos.add", "{\"title\":\"\"}", "4")
+        assert empty_title.status == 200
+        let empty_text = text(empty_title)
+        assert empty_text.starts_with("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":{\"code\":\"invalid_input\",")
+        assert empty_text.ends_with("},\"id\":4}")
+
+        let long_title = call("todos.add", "{\"title\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}", "6")
+        assert long_title.status == 200 && text(long_title).contains("\"code\":-32602")
+        assert text(long_title).ends_with("},\"id\":6}")
+
+        let finish_missing = call("todos.finish", "{\"id\":999999}", "7")
+        assert finish_missing.status == 200 && text(finish_missing).contains("\"code\":-32004")
+
+        let finish_bad = call("todos.finish", "{\"id\":\"x\"}", "8")
+        assert finish_bad.status == 200 && text(finish_bad).contains("\"code\":-32602")
+
+        let finish_negative = call("todos.finish", "{\"id\":-1}", "9")
+        assert finish_negative.status == 200 && text(finish_negative).contains("\"code\":-32602")
+
+        let missing_param = call("todos.get", "{}", "10")
+        assert missing_param.status == 200 && text(missing_param).contains("\"code\":-32602")
+
+        let unknown = call("todos.nope", "{}", "11")
+        assert unknown.status == 200
+        assert text(unknown) == "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32601,\"message\":\"Method not found\"},\"id\":11}"
+
+        let invalid = rpc("{\"method\":\"todos.list\",\"params\":{},\"id\":12}")
+        assert invalid.status == 200
+        assert text(invalid) == "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null}"
+
+        let parse = rpc("{")
+        assert parse.status == 200
+        assert text(parse) == "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error\"},\"id\":null}"
+    }
+}
+
+test "the bench server answers notifications with 204 and batches with envelopes" {
+    provide { Stack } {
+        let added = rpc("{\"jsonrpc\":\"2.0\",\"method\":\"todos.add\",\"params\":{\"title\":\"milk\"}}")
+        assert added.status == 204 && text(added).is_empty()
+
+        let failed = rpc("{\"jsonrpc\":\"2.0\",\"method\":\"todos.finish\",\"params\":{\"id\":999999}}")
+        assert failed.status == 204 && text(failed).is_empty()
+
+        let list = call("todos.list", "{}", "\"n\"")
+        let list_text = text(list)
+        assert list.status == 200
+        assert list_text.starts_with("{\"jsonrpc\":\"2.0\",\"result\":[{\"id\":1,\"title\":\"todo 1\",\"done\":false},")
+        assert list_text.ends_with(",{\"id\":101,\"title\":\"milk\",\"done\":false}],\"id\":\"n\"}")
+
+        let batch_body = "[{\"jsonrpc\":\"2.0\",\"method\":\"todos.add\",\"params\":{\"title\":\"eggs\"}},"
+        batch_body.push("{\"jsonrpc\":\"2.0\",\"method\":\"todos.get\",\"params\":{\"id\":999999},\"id\":2},")
+        batch_body.push("{\"jsonrpc\":\"2.0\",\"method\":\"todos.add\",\"params\":{\"title\":\"bread\"},\"id\":\"a\"},")
+        batch_body.push("{\"jsonrpc\":\"2.0\",\"method\":\"todos.nope\",\"id\":3}]")
+        let batch = rpc(batch_body)
+        assert batch.status == 200
+        assert text(batch) == "[{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32004,\"message\":\"no todo 999999\",\"data\":{\"code\":\"not_found\",\"message\":\"no todo 999999\"}},\"id\":2},{\"jsonrpc\":\"2.0\",\"result\":{\"id\":103,\"title\":\"bread\",\"done\":false},\"id\":\"a\"},{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32601,\"message\":\"Method not found\"},\"id\":3}]"
+
+        let quiet_body = "[{\"jsonrpc\":\"2.0\",\"method\":\"todos.finish\",\"params\":{\"id\":101}},"
+        quiet_body.push("{\"jsonrpc\":\"2.0\",\"method\":\"todos.nope\"}]")
+        let quiet = rpc(quiet_body)
+        assert quiet.status == 204 && text(quiet).is_empty()
     }
 }

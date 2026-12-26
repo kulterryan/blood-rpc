@@ -35,11 +35,12 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
 ```
 
 ```sh
-$ curl --json '{"name": "ada"}' http://127.0.0.1:7373/rpc/greet
-"hi ada"
+$ curl --json '{"jsonrpc":"2.0","method":"greet","params":{"name":"ada"},"id":1}' http://127.0.0.1:7373/rpc
+{"jsonrpc":"2.0","result":"hi ada","id":1}
 ```
 
 - 🧬 **Shared DNA.** A procedure is a `const`. The server answers it and the client calls it, so they can't disagree, and nothing is generated.
+- 🧾 **Speaks JSON-RPC 2.0.** Standard method calls, batches, notifications and integer error codes, with the typed `rpc.Error` preserved in `error.data`.
 - 💉 **Screened before transfusion.** The type system is the validator: `type Title = str where self.len() > 0` is checked before your handler runs.
 - 🫀 **Handlers are plain closures.** They can capture variables, use services and `fail`.
 - 🧪 **Lab tests need no socket.** The same client runs against the app in memory.
@@ -61,7 +62,7 @@ Package {
     deps: [
         Dep {
             name: "rpc"
-            source: .Git { url: "https://github.com/kulterryan/blood-rpc.git", tag: "v0.1.2", path: "rpc" }
+            source: .Git { url: "https://github.com/kulterryan/blood-rpc.git", tag: "v0.2.0", path: "rpc" }
             caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
     ]
@@ -178,7 +179,7 @@ r.stream(TICKS) { move input, out =>
 
 Items go out in order, one Server-Sent Event each: `event: item` with the item's JSON as its `data`. A handler failure is an ordinary JSON error response with the matching status. `StreamProc` and `Proc` are separate types, so a stream can't accidentally be registered with `r.on` or called with `api.call`.
 
-In v0.1.2 this is **buffered SSE**: the handler runs to completion before the response starts, so it fits finite result sets, not live token feeds or long-lived producers. Once the response starts, items are sent as a chunked Server-Sent Events stream and the client can stop reading early.
+In v0.2.0 this is **buffered SSE**: the handler runs to completion before the response starts, so it fits finite result sets, not live token feeds or long-lived producers. Once the response starts, items are sent as a chunked Server-Sent Events stream and the client can stop reading early.
 
 On the client, `collect` waits for the whole stream and returns its items; `stream` gives each item to your callback as it arrives, and returning `false` stops reading and closes the stream:
 
@@ -193,10 +194,10 @@ api.stream(TICKS, Count { count: 100 }) { move tick =>
 }?
 ```
 
-A stream answers both `POST /rpc/{name}` and `GET /rpc/{name}?input={json}`. A batch refuses streams; call them on their own. With `curl`, the response is plain Server-Sent Events:
+A stream answers a JSON-RPC call at `POST /rpc`, and the native convenience endpoints `POST /rpc/{name}` and `GET /rpc/{name}?input={json}`. A batch refuses streams; call them on their own. With `curl`, the response is plain Server-Sent Events:
 
 ```sh
-$ curl -N --json '{"count": 3}' http://127.0.0.1:7373/rpc/ticks
+$ curl -N --json '{"jsonrpc":"2.0","method":"ticks","params":{"count":3},"id":1}' http://127.0.0.1:7373/rpc
 event: item
 data: {"n":0}
 
@@ -210,17 +211,23 @@ data: {"n":2}
 - **Incremental client delivery:** use `http.Client.Live` or `http.Client.Reactor` through `http.Call.FromClient` so the client reads events from the response body as they arrive. `http.ClientFetch` buffers the response before `stream` sees it, and `rpc.Call.Loopback` buffers it in tests.
 - **HTTP details:** the response is `text/event-stream; charset=utf-8` with chunked framing and no `Content-Length`. CORS and `r.calls("admin.")` guards apply to streams like any other procedure.
 - **Contract:** OpenAPI lists each stream under `text/event-stream` with the item schema.
-- **Not yet:** live producers, subscriptions, and client-to-server streams; v0.1.2 is buffered SSE only.
+- **Not yet:** live producers, subscriptions, and client-to-server streams; v0.2.0 is buffered SSE only.
 
 ## 🩸 In the bloodstream
 
+`POST /rpc` speaks **JSON-RPC 2.0**:
+
 | Request | Answer |
 |---|---|
-| `POST /rpc/{name}`, JSON input as the body | the output, or `{"error": {"code": "not_found", "message": ".."}}` with a matching status |
-| the same, for a `stream` procedure | `text/event-stream`: one `event: item` per output, then the stream ends |
-| `GET /rpc/{name}?input={json}` | the same, for queries and streams |
-| `POST /rpc`, `[{"name": "..", "input": ..}]` | `[{"data": ..}, {"error": ..}]`, up to 100 calls |
-| `GET /openapi.json` | the API as OpenAPI 3.1 |
+| `POST /rpc`, `{"jsonrpc":"2.0","method":"todos.get","params":{"id":1},"id":1}` | `{"jsonrpc":"2.0","result":..,"id":1}` or `{"jsonrpc":"2.0","error":{"code":..,"message":"..","data":..},"id":1}` |
+| the same without `id` | a notification: the procedure runs and the answer is `204 No Content` |
+| `POST /rpc`, an Array of Request objects | a JSON-RPC batch: an Array of Response objects, one per non-notification; all notifications are `204 No Content` |
+| the same, for a `stream` procedure | `text/event-stream`: one `event: item` per output, then the stream ends (a documented extension) |
+| `POST /rpc/{name}`, JSON input as the body | native convenience: the output, or `{"error": {"code": "not_found", "message": ".."}}` with a matching status |
+| `GET /rpc/{name}?input={json}` | native convenience: the same, for queries and streams |
+| `GET /openapi.json` | the API as OpenAPI 3.1, describing the native path endpoints |
+
+Method names are the procedure names (`todos.get`, `admin.clear`, …). Names starting with `rpc.` are reserved by JSON-RPC 2.0 for extensions, so registering one stops the server from starting. A missing method is `-32601 Method not found`, malformed JSON is `-32700 Parse error`, an invalid Request object is `-32600 Invalid Request`, a typed input failure is `-32602 Invalid params`, and `rpc.Error` categories use standard codes where they fit and server-error codes `-32000..-32099` otherwise. The original `rpc.Error` (`code` and `message`) travels in `error.data`, so the Blood client still raises the handler's own `rpc.not_found("..")`, `rpc.unauthorized("..")`, and so on. Batches hold at most 100 calls.
 
 `POST` needs `Content-Type: application/json`, so another site can't call a mutation with a visitor's cookies.
 

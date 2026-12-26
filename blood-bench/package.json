@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "HTTP benchmark comparing blood-rpc with Bun.serve, Elysia (1 and 2 RC), Hono, h3, Hyper, Fastify, Koa, Express, Nest, Laravel, Gin and Echo on identical RPC-style endpoints.",
+  "description": "HTTP benchmark comparing blood-rpc with Bun.serve, Elysia (1 and 2 RC), Hono, h3, Hyper, Fastify, Koa, Express, Nest, Laravel, Gin and Echo on an identical JSON-RPC 2.0 contract over POST /rpc.",
   "scripts": {
     "bench": "bun bench.mjs",
     "bench:quick": "bun bench.mjs --duration 2 --warmup 1 --runs 1",

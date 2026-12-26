@@ -18,6 +18,7 @@ const GREET: rpc.Proc<Hello, Greeting> = rpc.query("greet", "Says hello.")
 const RESET: rpc.Proc<rpc.Empty, rpc.Empty> = rpc.mutation("admin.reset")
 const TICKS: rpc.StreamProc<Count, Tick> = rpc.stream("ticks", "Counts up.")
 const FAIL_STREAM: rpc.StreamProc<rpc.Empty, Tick> = rpc.stream("fail_stream")
+const RESERVED: rpc.Proc<rpc.Empty, rpc.Empty> = rpc.query("rpc.echo")
 
 priv service Visits {
     fn next(name: str) -> u64 fails { NotFound }
@@ -56,6 +57,10 @@ priv fn header(res: http.TestRes, name: str) -> Option<str> {
         if std.text.eq_ignore_ascii_case(k, name) { return .Some(v.clone()) }
     }
     .None
+}
+
+priv fn post_rpc(body: str) -> http.TestRes needs { http.Exchange } {
+    http.call_exchange(http.TestReq.post("/rpc").header("Content-Type", "application/json").body_text(body))
 }
 
 test "a client calls a procedure and gets its typed output" {
@@ -107,13 +112,107 @@ test "only JSON bodies and known names are accepted" {
     }
 }
 
-test "a batch answers every call, failures included" {
+test "a JSON-RPC call returns a result with the same id" {
     provide { Test } {
-        let req = http.TestReq.post("/rpc").header("Content-Type", "application/json")
-            .body_text("[{\"name\":\"greet\",\"input\":{\"name\":\"ada\"}},{\"name\":\"nope\"}]")
-        let a = http.call_exchange(req)
+        let a = post_rpc("{\"jsonrpc\":\"2.0\",\"method\":\"greet\",\"params\":{\"name\":\"ada\"},\"id\":1}")
         assert a.status == 200
-        assert body_text(a) == "[{\"data\":{\"text\":\"hi ada\",\"visits\":7}},{\"error\":{\"code\":\"not_found\",\"message\":\"no procedure named `nope`\"}}]"
+        assert body_text(a) == "{\"jsonrpc\":\"2.0\",\"result\":{\"text\":\"hi ada\",\"visits\":7},\"id\":1}"
+        let s = post_rpc("{\"jsonrpc\":\"2.0\",\"method\":\"greet\",\"params\":{\"name\":\"ada\"},\"id\":\"abc\"}")
+        assert body_text(s) == "{\"jsonrpc\":\"2.0\",\"result\":{\"text\":\"hi ada\",\"visits\":7},\"id\":\"abc\"}"
+        let n = post_rpc("{\"jsonrpc\":\"2.0\",\"method\":\"greet\",\"params\":{\"name\":\"ada\"},\"id\":null}")
+        assert body_text(n) == "{\"jsonrpc\":\"2.0\",\"result\":{\"text\":\"hi ada\",\"visits\":7},\"id\":null}"
+        assert post_rpc("{\"jsonrpc\":\"2.0\",\"method\":\"greet\",\"params\":[{\"name\":\"ada\"}],\"id\":2}").status == 200
+    }
+}
+
+test "a JSON-RPC call maps protocol and domain errors to standard codes" {
+    provide { Test } {
+        let unknown = post_rpc("{\"jsonrpc\":\"2.0\",\"method\":\"nope\",\"id\":7}")
+        assert body_text(unknown) == "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32601,\"message\":\"Method not found\"},\"id\":7}"
+
+        let parse = post_rpc("{")
+        assert parse.status == 200
+        assert body_text(parse) == "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error\"},\"id\":null}"
+
+        let invalid = post_rpc("{\"jsonrpc\":\"2.0\",\"method\":1,\"params\":\"bar\",\"id\":1}")
+        assert body_text(invalid) == "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null}"
+
+        let params = post_rpc("{\"jsonrpc\":\"2.0\",\"method\":\"greet\",\"params\":{\"name\":\"\"},\"id\":4}")
+        let params_text = body_text(params)
+        assert params_text.starts_with("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params\",\"data\":{\"code\":\"invalid_input\",")
+        assert params_text.contains("`name`") && params_text.ends_with("},\"id\":4}")
+
+        let denied = post_rpc("{\"jsonrpc\":\"2.0\",\"method\":\"admin.reset\",\"id\":5}")
+        assert body_text(denied).starts_with("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32001,\"message\":\"sign in first\",\"data\":{\"code\":\"unauthorized\",")
+        assert body_text(denied).ends_with("},\"id\":5}")
+    }
+}
+
+test "only JSON-RPC request shapes are accepted" {
+    provide { Test } {
+        let missing = post_rpc("{\"method\":\"greet\",\"params\":{\"name\":\"ada\"},\"id\":1}")
+        assert body_text(missing).contains("\"code\":-32600")
+        let version = post_rpc("{\"jsonrpc\":\"1.0\",\"method\":\"greet\",\"params\":{\"name\":\"ada\"},\"id\":1}")
+        assert body_text(version).contains("\"code\":-32600")
+        let scalar_params = post_rpc("{\"jsonrpc\":\"2.0\",\"method\":\"greet\",\"params\":\"x\",\"id\":1}")
+        assert body_text(scalar_params).contains("\"code\":-32600")
+        let bad_id = post_rpc("{\"jsonrpc\":\"2.0\",\"method\":\"greet\",\"params\":{\"name\":\"ada\"},\"id\":true}")
+        assert body_text(bad_id).contains("\"code\":-32600")
+        let scalar = post_rpc("123")
+        assert body_text(scalar) == "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null}"
+        let wrong_type = http.call_exchange(http.TestReq.post("/rpc").body_text("{}"))
+        assert wrong_type.status == 400
+    }
+}
+
+test "notifications execute without a response" {
+    provide { Test } {
+        let f = post_rpc("{\"jsonrpc\":\"2.0\",\"method\":\"admin.reset\"}")
+        assert f.status == 204 && body_text(f).is_empty()
+        let unknown = post_rpc("{\"jsonrpc\":\"2.0\",\"method\":\"nope\"}")
+        assert unknown.status == 204 && body_text(unknown).is_empty()
+        let api = rpc.Client.new("http://local")
+        api.notify(GREET, Hello { name: Name("ada") })?
+        api.notify(RESET, rpc.Empty {})?
+    }
+}
+
+test "a JSON-RPC batch answers every non-notification, errors included" {
+    provide { Test } {
+        let body = "[{\"jsonrpc\":\"2.0\",\"method\":\"greet\",\"params\":{\"name\":\"ada\"},\"id\":\"1\"},"
+        body.push("{\"jsonrpc\":\"2.0\",\"method\":\"admin.reset\"},")
+        body.push("{\"jsonrpc\":\"2.0\",\"method\":\"nope\",\"id\":2},")
+        body.push("{\"foo\":\"boo\"},")
+        body.push("{\"jsonrpc\":\"2.0\",\"method\":\"greet\",\"params\":{\"name\":\"\"},\"id\":3}]")
+        let a = post_rpc(body)
+        let text = body_text(a)
+        assert a.status == 200 && text.starts_with("[")
+        assert text.contains("{\"jsonrpc\":\"2.0\",\"result\":{\"text\":\"hi ada\",\"visits\":7},\"id\":\"1\"}")
+        assert text.contains("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32601,\"message\":\"Method not found\"},\"id\":2}")
+        assert text.contains("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null}")
+        assert text.contains("\"code\":-32602,\"message\":\"Invalid params\"")
+        assert text.ends_with("\"id\":3}]") && !text.contains("admin.reset")
+
+        let empty = post_rpc("[]")
+        assert body_text(empty) == "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null}"
+        let one_bad = post_rpc("[1]")
+        assert body_text(one_bad) == "[{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null}]"
+        let three_bad = post_rpc("[1,2,3]")
+        assert body_text(three_bad) == "[{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null},{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null},{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null}]"
+        let none = post_rpc("[{\"jsonrpc\":\"2.0\",\"method\":\"admin.reset\"},{\"jsonrpc\":\"2.0\",\"method\":\"nope\"}]")
+        assert none.status == 204 && body_text(none).is_empty()
+    }
+}
+
+priv layer Reserved.App: rpc.App {
+    fn routes(mut r: rpc.Router, req: http.Request) fails { rpc.Error } {
+        r.on(RESERVED) { _ => rpc.Empty {} }?
+    }
+}
+
+test "the reserved rpc. prefix cannot name a procedure" {
+    provide { Reserved.App, rpc.Http } {
+        assert (try http.compile_exchange()) is .Err(_)
     }
 }
 
@@ -199,14 +298,18 @@ test "a stream handler's failure reaches the client as it was raised" {
 
 test "a stream is Server-Sent Events on the wire and a batch refuses it" {
     provide { Test } {
-        let req = http.TestReq.post("/rpc/ticks").header("Content-Type", "application/json").body_text("{\"n\":2}")
+        let req = http.TestReq.post("/rpc").header("Content-Type", "application/json")
+            .body_text("{\"jsonrpc\":\"2.0\",\"method\":\"ticks\",\"params\":{\"n\":2},\"id\":\"s\"}")
         let a = http.call_exchange(req)
         assert a.status == 200
         assert header(a, "Content-Type") == .Some("text/event-stream; charset=utf-8")
         assert body_text(a) == "event: item\ndata: {\"n\":0}\n\nevent: item\ndata: {\"n\":1}\n\n"
-        let batch = http.TestReq.post("/rpc").header("Content-Type", "application/json")
-            .body_text("[{\"name\":\"ticks\",\"input\":{\"n\":1}}]")
-        let b = http.call_exchange(batch)
-        assert b.status == 200 && body_text(b).contains("is a stream")
+        let legacy = http.call_exchange(
+            http.TestReq.post("/rpc/ticks").header("Content-Type", "application/json").body_text("{\"n\":2}"),
+        )
+        assert body_text(legacy) == "event: item\ndata: {\"n\":0}\n\nevent: item\ndata: {\"n\":1}\n\n"
+        let batch = post_rpc("[{\"jsonrpc\":\"2.0\",\"method\":\"ticks\",\"params\":{\"n\":1},\"id\":1}]")
+        let b = body_text(batch)
+        assert batch.status == 200 && b.contains("\"code\":-32600") && b.contains("is a stream")
     }
 }

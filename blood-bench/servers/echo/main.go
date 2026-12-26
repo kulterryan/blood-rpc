@@ -1,11 +1,12 @@
-// Echo benchmark server. Build from this directory with `go build -o ../../.build/echo-server .`
-// or run with `go run .` while developing.
+// Echo benchmark server for the todo CRUD JSON-RPC 2.0 contract. Build from this directory with
+// `go build -o ../../.build/echo-server .` or run with `go run .` while developing.
 package main
 
 import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"sync"
@@ -17,6 +18,12 @@ const (
 	port      = "127.0.0.1:4108"
 	seedCount = 100
 	maxTodos  = 200
+
+	parseError     = -32700
+	invalidRequest = -32600
+	methodNotFound = -32601
+	invalidParams  = -32602
+	notFound       = -32004
 )
 
 type Todo struct {
@@ -24,6 +31,25 @@ type Todo struct {
 	Title string `json:"title"`
 	Done  bool   `json:"done"`
 }
+
+type RPCError struct {
+	Code    int64  `json:"code"`
+	Message string `json:"message"`
+}
+
+type RPCSuccess struct {
+	JSONRPC string          `json:"jsonrpc"`
+	Result  any             `json:"result"`
+	ID      json.RawMessage `json:"id"`
+}
+
+type RPCFailure struct {
+	JSONRPC string          `json:"jsonrpc"`
+	Error   RPCError        `json:"error"`
+	ID      json.RawMessage `json:"id"`
+}
+
+var nullID = json.RawMessage("null")
 
 type store struct {
 	mu     sync.Mutex
@@ -103,31 +129,245 @@ func (s *store) finish(id uint64) (Todo, bool) {
 	return Todo{}, false
 }
 
-func validTitle(title string) bool {
-	return len(title) >= 1 && len(title) <= 100
+func parseJSONString(raw json.RawMessage) (string, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '"' {
+		return "", false
+	}
+	var s string
+	if json.Unmarshal(trimmed, &s) != nil {
+		return "", false
+	}
+	return s, true
 }
 
-func parseID(input *json.Number) (uint64, bool) {
-	if input == nil {
+func parseJSONObject(raw json.RawMessage) (map[string]json.RawMessage, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil, false
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(trimmed, &obj) != nil {
+		return nil, false
+	}
+	return obj, true
+}
+
+func validRPCID(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return false
+	}
+	if trimmed[0] == '"' {
+		_, ok := parseJSONString(trimmed)
+		return ok
+	}
+	if bytes.Equal(trimmed, []byte("null")) {
+		return true
+	}
+	if trimmed[0] == '-' || (trimmed[0] >= '0' && trimmed[0] <= '9') {
+		var n json.Number
+		return json.Unmarshal(trimmed, &n) == nil
+	}
+	return false
+}
+
+func parseFilter(params map[string]json.RawMessage) (*bool, bool) {
+	raw, exists := params["done"]
+	if !exists {
+		return nil, true
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return nil, true
+	}
+	if bytes.Equal(trimmed, []byte("true")) {
+		value := true
+		return &value, true
+	}
+	if bytes.Equal(trimmed, []byte("false")) {
+		value := false
+		return &value, true
+	}
+	return nil, false
+}
+
+func parseID(params map[string]json.RawMessage) (uint64, bool) {
+	raw, exists := params["id"]
+	if !exists {
 		return 0, false
 	}
-	id, err := strconv.ParseUint(string(*input), 10, 64)
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] < '0' || trimmed[0] > '9' {
+		return 0, false
+	}
+	var number json.Number
+	if json.Unmarshal(trimmed, &number) != nil {
+		return 0, false
+	}
+	id, err := strconv.ParseUint(string(number), 10, 64)
 	if err != nil {
 		return 0, false
 	}
 	return id, true
 }
 
-func readInput(c echo.Context) []byte {
-	return []byte(c.QueryParam("input"))
+func parseTitle(params map[string]json.RawMessage) (string, bool) {
+	raw, exists := params["title"]
+	if !exists {
+		return "", false
+	}
+	title, ok := parseJSONString(raw)
+	if !ok || len(title) < 1 || len(title) > 100 {
+		return "", false
+	}
+	return title, true
 }
 
-func invalidInput(c echo.Context) error {
-	return c.JSON(http.StatusUnprocessableEntity, echo.Map{"error": "invalid input"})
+type outcome struct {
+	ok      bool
+	code    int64
+	message string
+	result  any
+	items   []Todo
+	stream  bool
 }
 
-func notFound(c echo.Context) error {
-	return c.JSON(http.StatusNotFound, echo.Map{"error": "not found"})
+func failure(code int64, message string) outcome {
+	return outcome{ok: false, code: code, message: message}
+}
+
+func success(result any) outcome {
+	return outcome{ok: true, result: result}
+}
+
+func streamOutcome(items []Todo) outcome {
+	return outcome{ok: true, stream: true, items: items}
+}
+
+func dispatch(s *store, method string, params map[string]json.RawMessage) outcome {
+	switch method {
+	case "todos.list":
+		done, ok := parseFilter(params)
+		if !ok {
+			return failure(invalidParams, "Invalid params")
+		}
+		return success(s.list(done))
+	case "todos.get":
+		id, ok := parseID(params)
+		if !ok {
+			return failure(invalidParams, "Invalid params")
+		}
+		todo, found := s.get(id)
+		if !found {
+			return failure(notFound, "Not found")
+		}
+		return success(todo)
+	case "todos.add":
+		title, ok := parseTitle(params)
+		if !ok {
+			return failure(invalidParams, "Invalid params")
+		}
+		return success(s.add(title))
+	case "todos.finish":
+		id, ok := parseID(params)
+		if !ok {
+			return failure(invalidParams, "Invalid params")
+		}
+		todo, found := s.finish(id)
+		if !found {
+			return failure(notFound, "Not found")
+		}
+		return success(todo)
+	case "todos.reset":
+		return success(echo.Map{"count": s.reset()})
+	case "todos.watch":
+		done, ok := parseFilter(params)
+		if !ok {
+			return failure(invalidParams, "Invalid params")
+		}
+		return streamOutcome(s.list(done))
+	default:
+		return failure(methodNotFound, "Method not found")
+	}
+}
+
+func writeFailure(c echo.Context, id json.RawMessage, code int64, message string) error {
+	if id == nil {
+		id = nullID
+	}
+	return c.JSON(http.StatusOK, RPCFailure{
+		JSONRPC: "2.0",
+		Error:   RPCError{Code: code, Message: message},
+		ID:      id,
+	})
+}
+
+func handleRPC(s *store) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		raw, err := io.ReadAll(c.Request().Body)
+		if err != nil || !json.Valid(raw) {
+			return writeFailure(c, nil, parseError, "Parse error")
+		}
+
+		var envelope map[string]json.RawMessage
+		if json.Unmarshal(raw, &envelope) != nil || envelope == nil {
+			return writeFailure(c, nil, invalidRequest, "Invalid Request")
+		}
+
+		version, ok := parseJSONString(envelope["jsonrpc"])
+		if !ok || version != "2.0" {
+			return writeFailure(c, nil, invalidRequest, "Invalid Request")
+		}
+		method, ok := parseJSONString(envelope["method"])
+		if !ok {
+			return writeFailure(c, nil, invalidRequest, "Invalid Request")
+		}
+
+		params := map[string]json.RawMessage{}
+		if rawParams, exists := envelope["params"]; exists {
+			params, ok = parseJSONObject(rawParams)
+			if !ok {
+				return writeFailure(c, nil, invalidRequest, "Invalid Request")
+			}
+		}
+
+		idRaw, hasID := envelope["id"]
+		if hasID && !validRPCID(idRaw) {
+			return writeFailure(c, nil, invalidRequest, "Invalid Request")
+		}
+
+		result := dispatch(s, method, params)
+
+		if !hasID {
+			return c.NoContent(http.StatusNoContent)
+		}
+
+		id := json.RawMessage(bytes.TrimSpace(idRaw))
+		if !result.ok {
+			return writeFailure(c, id, result.code, result.message)
+		}
+		if result.stream {
+			res := c.Response()
+			res.Header().Set(echo.HeaderContentType, "text/event-stream; charset=utf-8")
+			res.Header().Set("Cache-Control", "no-cache")
+			res.WriteHeader(http.StatusOK)
+			for _, todo := range result.items {
+				data, err := json.Marshal(todo)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(res, "event: item\ndata: %s\n\n", data)
+				res.Flush()
+			}
+			return nil
+		}
+		return c.JSON(http.StatusOK, RPCSuccess{
+			JSONRPC: "2.0",
+			Result:  result.result,
+			ID:      id,
+		})
+	}
 }
 
 func main() {
@@ -136,95 +376,7 @@ func main() {
 	e.HidePort = true
 
 	s := newStore()
-
-	e.POST("/rpc/todos.reset", func(c echo.Context) error {
-		count := s.reset()
-		return c.JSON(http.StatusOK, echo.Map{"count": count})
-	})
-
-	e.GET("/rpc/todos.list", func(c echo.Context) error {
-		var req struct {
-			Done *bool `json:"done"`
-		}
-		dec := json.NewDecoder(bytes.NewReader(readInput(c)))
-		dec.UseNumber()
-		if err := dec.Decode(&req); err != nil {
-			return invalidInput(c)
-		}
-		return c.JSON(http.StatusOK, s.list(req.Done))
-	})
-
-	e.GET("/rpc/todos.get", func(c echo.Context) error {
-		var req struct {
-			ID *json.Number `json:"id"`
-		}
-		dec := json.NewDecoder(bytes.NewReader(readInput(c)))
-		dec.UseNumber()
-		if err := dec.Decode(&req); err != nil {
-			return invalidInput(c)
-		}
-		id, ok := parseID(req.ID)
-		if !ok {
-			return invalidInput(c)
-		}
-		todo, ok := s.get(id)
-		if !ok {
-			return notFound(c)
-		}
-		return c.JSON(http.StatusOK, todo)
-	})
-
-	e.POST("/rpc/todos.watch", func(c echo.Context) error {
-		var req struct {
-			Done *bool `json:"done"`
-		}
-		if err := json.NewDecoder(c.Request().Body).Decode(&req); err != nil {
-			return invalidInput(c)
-		}
-		res := c.Response()
-		res.Header().Set(echo.HeaderContentType, "text/event-stream; charset=utf-8")
-		res.Header().Set("Cache-Control", "no-cache")
-		res.WriteHeader(http.StatusOK)
-		for _, todo := range s.list(req.Done) {
-			data, err := json.Marshal(todo)
-			if err != nil {
-				return err
-			}
-			fmt.Fprintf(res, "event: item\ndata: %s\n\n", data)
-			res.Flush()
-		}
-		return nil
-	})
-
-	e.POST("/rpc/todos.add", func(c echo.Context) error {
-		var req struct {
-			Title *string `json:"title"`
-		}
-		if err := json.NewDecoder(c.Request().Body).Decode(&req); err != nil || req.Title == nil || !validTitle(*req.Title) {
-			return invalidInput(c)
-		}
-		return c.JSON(http.StatusOK, s.add(*req.Title))
-	})
-
-	e.POST("/rpc/todos.finish", func(c echo.Context) error {
-		var req struct {
-			ID *json.Number `json:"id"`
-		}
-		dec := json.NewDecoder(c.Request().Body)
-		dec.UseNumber()
-		if err := dec.Decode(&req); err != nil {
-			return invalidInput(c)
-		}
-		id, ok := parseID(req.ID)
-		if !ok {
-			return invalidInput(c)
-		}
-		todo, ok := s.finish(id)
-		if !ok {
-			return notFound(c)
-		}
-		return c.JSON(http.StatusOK, todo)
-	})
+	e.POST("/rpc", handleRPC(s))
 
 	if err := e.Start(port); err != nil {
 		panic(err)

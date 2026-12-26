@@ -50,6 +50,7 @@ Dependency updates are deliberate changes: use `blood pkg update` only when you 
 - **Keep the shared `const` model.** A procedure is declared once and used by both server and client. Don't add code generation or duplicate wire types.
 - **Types are the validator.** Use `std.Json` + `rpc.Type` derives and refined types where possible; handlers should use recoverable failures (`get_view`, `checked_add`) instead of operations that trap.
 - **Keep the public surface small.** New helpers stay `priv` unless users need them; document exported items with `///` comments. Match the surrounding Blood naming and style.
+- **Keep the JSON-RPC 2.0 wire.** `POST /rpc` takes JSON-RPC Request objects and batches, returns JSON-RPC Response objects with integer error codes, and suppresses responses to notifications. Domain `rpc.Error` details travel in `error.data`; the native `/rpc/{name}` endpoints are convenience extensions. Keep the protocol tests in `rpc/rpc_tests.blood` aligned when changing HTTP or error handling.
 - **Errors cross the wire.** `rpc.Error.message` is sent to clients, so never put secrets in it. Use the existing `rpc.bad_request`, `not_found`, `internal_error`, etc. helpers.
 - **Tests come with behavior.** Most tests belong under `rpc/rpc_tests.blood` or `examples/todo/todo_tests.blood`. Use `rpc.Call.Loopback` to exercise the HTTP exchange without sockets; add a live socket check when transport framing matters.
 
@@ -60,7 +61,7 @@ Streaming is Server-Sent Events (`text/event-stream`) with one `event: item` per
 - Server: `rpc.stream` / `rpc.StreamProc` / `rpc.Emitter`, `Router.stream`, and the `rpc.Http` / `rpc.Http.Cors` exchange layers.
 - Client: `Client.stream`, `Client.collect` and the shared private `EventStream` reader.
 - Wire contract: OpenAPI lists stream procedures under `text/event-stream`; batches reject streams; handler failures are ordinary JSON error responses.
-- Known v0.1.2 scope: this is buffered SSE. Handlers emit all their items before the response starts, then the items are sent as a chunked SSE stream. There are no live producers, subscriptions or client-to-server streams yet. Update the README caveat if this changes.
+- Known v0.2.0 scope: this is buffered SSE. Handlers emit all their items before the response starts, then the items are sent as a chunked SSE stream. There are no live producers, subscriptions or client-to-server streams yet. Update the README caveat if this changes.
 
 ### Documentation and the website
 

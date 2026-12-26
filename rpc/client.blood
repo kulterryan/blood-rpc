@@ -26,12 +26,30 @@ pub fn Client.with_bearer(move c: Client, token: str) -> Client {
     Client.with_header(move c, "Authorization", "Bearer $token")
 }
 
+/// The JSON-RPC 2.0 Request body for calling `name` with `input`. A missing `id` makes it a
+/// notification.
+priv fn envelope_body<I: std.Json>(name: str, input: I, id: Option<u64>) -> str {
+    let out = "{\"jsonrpc\":\"2.0\",\"method\":"
+    out.push(std.json.encode(name))
+    out.push(",\"params\":")
+    out.push(std.json.encode(input))
+    match id {
+        .Some(n) => {
+            out.push(",\"id\":")
+            out.push(std.text.show(n))
+        },
+        .None => {},
+    }
+    out.push("}")
+    out
+}
+
 /// Builds the HTTP request for calling `name` with `input`. Streaming calls ask for events and
 /// use [[http.ClientTimeout.streaming]] so a quiet stream isn't cut off by a total deadline.
-priv fn request<I: std.Json>(c: Client, name: str, input: I, streaming: bool) -> http.ClientRequest fails { Error } {
-    let url = "${c.base}/rpc/"
-    std.url.encode_component(mut url, name)
-    let req0 = http.ClientRequest.post(url).with_json(input)
+priv fn request<I: std.Json>(c: Client, name: str, input: I, streaming: bool, id: Option<u64>) -> http.ClientRequest fails { Error } {
+    let url = "${c.base}/rpc"
+    let body = envelope_body(name, input, id)
+    let req0 = http.ClientRequest.post(url).with_json_body(body)
     let req = if streaming { req0.with_timeout(http.ClientTimeout.streaming()) } else { req0 }
     let out: http.ClientRequest = if streaming {
         try { req.with_header("Accept", "text/event-stream")? } catch {
@@ -48,20 +66,82 @@ priv fn request<I: std.Json>(c: Client, name: str, input: I, streaming: bool) ->
     out
 }
 
+/// The domain [[Error]] carried in `error.data`, if the JSON text has one.
+priv fn domain_error_from_data(text: str) -> Option<Error> {
+    let e = try { std.json.decode<Error>(text)? } catch { std.json.Bad { .. } => return .None }
+    .Some(e)
+}
+
+/// Reads a JSON-RPC error Response object (`{"jsonrpc":"2.0","error":{...},"id":..}`) into an
+/// [[Error]], preferring the domain error in `error.data` when present.
+priv fn wire_error(text: str) -> Option<Error> {
+    let root = try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => return .None }
+    if !root.is_object() { return .None }
+    let error_value = match root.get_view("error") {
+        .Some(x) => x.to_owned(),
+        .None => return .None,
+    }
+    if !error_value.is_object() { return .None }
+    if error_value.get_view("data") is .Some(raw) {
+        let data_text = raw.to_owned().encode()
+        match domain_error_from_data(data_text) {
+            .Some(e) => return .Some(e),
+            .None => {},
+        }
+    }
+    let code_value = match error_value.get_view("code") {
+        .Some(x) => x.to_owned(),
+        .None => return .None,
+    }
+    let code_number = code_value.as_i64() ?? -32603
+    let message_value = match error_value.get_view("message") {
+        .Some(x) => x.to_owned(),
+        .None => return .None,
+    }
+    let message = match message_value.as_str() {
+        .Some(m) => m,
+        .None => "Internal error",
+    }
+    .Some(Error { code: Code.from_rpc_code(code_number), message })
+}
+
+/// Decodes a JSON-RPC 2.0 Response object's `result` as `O`, or raises its `error`.
+priv fn decode_wire_response<O: std.Json>(text: str, name: str) -> O fails { Error } {
+    let root = std.json.Value.parse(text) ?? fail internal_error("`$name` answered with something else")
+    if !root.is_object() { fail internal_error("`$name` answered with something else") }
+    if root.get_view("error") is .Some(_) {
+        match wire_error(text) {
+            .Some(e) => fail e,
+            .None => fail internal_error("`$name` answered with an error that couldn't be read"),
+        }
+    }
+    let result_value = match root.get_view("result") {
+        .Some(x) => x.to_owned(),
+        .None => fail internal_error("`$name` answered with something else"),
+    }
+    let result_text = result_value.encode()
+    try { std.json.decode<O>(result_text)? } catch {
+        bad => fail internal_error("`$name` answered with something else: ${bad.format()}")
+    }
+}
+
 /// Calls `proc` with `input`. A handler's [[Error]] arrives as it was raised; a server that can't
 /// be reached fails with [[Code.Unavailable]].
 pub fn Client.call<I: std.Json, O: std.Json>(c: Client, proc: Proc<I, O>, input: I) -> O needs { http.Call } fails { Error } {
-    let req = request(c, proc.name, input, false)?
+    let req = request(c, proc.name, input, false, .Some(1u64))?
     let answer = try { http.Call.execute(req)? } catch {
         e => fail unavailable("can't call `${proc.name}`: ${e.describe()}")
     }
     let text = std.bytes.to_str(answer.bytes()) ?? fail internal_error("`${proc.name}` answered with text that isn't UTF-8")
-    if !answer.is_ok() {
-        let failure = std.json.decode<Failure>(text) ?? fail internal_error("`${proc.name}` answered with status ${answer.status}")
-        fail failure.error
-    }
-    try { std.json.decode<O>(text)? } catch {
-        bad => fail internal_error("`${proc.name}` answered with something else: ${bad.format()}")
+    decode_wire_response<O>(text, proc.name)?
+}
+
+/// Sends `proc` as a JSON-RPC notification (no `id`). The server executes it but returns no
+/// response, so a handler failure is not reported to the caller.
+pub fn Client.notify<I: std.Json, O: std.Json>(c: Client, proc: Proc<I, O>, input: I) -> () needs { http.Call } fails { Error } {
+    let req = request(c, proc.name, input, false, .None)?
+    let _answer = try { http.Call.execute(req)? } catch {
+        e => fail unavailable("can't call `${proc.name}`: ${e.describe()}")
     }
 }
 
@@ -78,7 +158,7 @@ pub fn Client.stream<I: std.Json, O: std.Json>(
     input: I,
     on_item: (move O) -> bool,
 ) -> () needs { http.Call } fails { Error } {
-    let stream = EventStream.open(request(c, proc.name, input, true)?, proc.name)?
+    let stream = EventStream.open(request(c, proc.name, input, true, .Some(1u64))?, proc.name)?
     defer EventStream.close(move stream)
     loop {
         let next: Option<O> = stream.next<O>()?
@@ -93,7 +173,7 @@ pub fn Client.collect<I: std.Json, O: std.Json>(
     proc: StreamProc<I, O>,
     input: I,
 ) -> Vec<O> needs { http.Call } fails { Error } {
-    let stream = EventStream.open(request(c, proc.name, input, true)?, proc.name)?
+    let stream = EventStream.open(request(c, proc.name, input, true, .Some(1u64))?, proc.name)?
     defer EventStream.close(move stream)
     let out: Vec<O> = []
     loop {
@@ -114,8 +194,9 @@ priv struct EventStream {
     priv name: str,
 }
 
-/// Opens `req`, turns a non-2xx answer into the handler's [[Error]] (closing the body), and checks
-/// that a successful answer really is an event stream.
+/// Opens `req`, turns an error answer (a non-2xx status or a JSON-RPC error object) into the
+/// handler's [[Error]] while closing the body, and checks that a successful answer really is an
+/// event stream.
 priv fn EventStream.open(req: http.ClientRequest, name: str) -> EventStream needs { http.Call } fails { Error } {
     let opened = try { http.Call.open(req)? } catch {
         e => fail unavailable("can't call `$name`: ${e.describe()}")
@@ -127,8 +208,7 @@ priv fn EventStream.open(req: http.ClientRequest, name: str) -> EventStream need
     let kind = headers.get("Content-Type") ?? ""
     let media = kind.split(";")[0].trim()
     if !std.text.eq_ignore_ascii_case(media, "text/event-stream") {
-        http.Call.close_body_quiet(move body)
-        fail internal_error("`$name` didn't answer with an event stream")
+        fail error_for_stream(move body, status, name)
     }
     EventStream {
         body,
@@ -175,8 +255,8 @@ priv fn EventStream.close(move stream: EventStream) needs { http.Call } {
     http.Call.close_body_quiet(move body)
 }
 
-/// Reads a failed streaming call's error body and turns it into the [[Error]] to raise. Always
-/// closes `body`.
+/// Reads a failed streaming call's error body (a JSON-RPC error Response object) and turns it
+/// into the [[Error]] to raise. Always closes `body`.
 priv fn error_for_stream(move body: http.BodyHandle, status: u16, name: str) -> Error needs { http.Call } {
     let text: str = try { read_body_text(mut body, name)? } catch {
         e => {
@@ -185,8 +265,15 @@ priv fn error_for_stream(move body: http.BodyHandle, status: u16, name: str) -> 
         },
     }
     http.Call.close_body_quiet(move body)
-    let failure = std.json.decode<Failure>(text) ?? return internal_error("`$name` answered with status $status")
-    failure.error
+    match wire_error(text) {
+        .Some(e) => return e,
+        .None => {},
+    }
+    if status >= 200 && status < 300 {
+        internal_error("`$name` didn't answer with an event stream")
+    } else {
+        internal_error("`$name` answered with status $status")
+    }
 }
 
 /// Reads the whole (small) error body of a failed streaming call as text.
