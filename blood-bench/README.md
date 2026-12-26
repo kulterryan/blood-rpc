@@ -1,6 +1,6 @@
 # 🩸 blood-bench
 
-HTTP throughput and latency benchmark comparing **blood-rpc** with the frameworks [Hyper](https://hyperjs.ai/) compares against — **Bun.serve, Elysia 1.4, Elysia 2 RC, Hono, h3, Hyper, Fastify, Koa, Express, Nest, Laravel, Gin and Echo** — on the same realistic todo CRUD RPC API.
+HTTP throughput and latency benchmark comparing **blood-rpc** with the frameworks [Hyper](https://hyperjs.ai/) compares against — **Bun.serve, Elysia 1.4, Elysia 2 RC, Hono, h3, Hyper, Fastify, Koa, Express, Nest, Laravel, Gin and Echo** — on the same realistic todo CRUD + SSE streaming RPC API.
 
 Every target receives the exact same requests from the same load generator (`oha`), backed by the same seeded, bounded in-memory store, so differences come from the framework and runtime rather than route shape, payload or logic.
 
@@ -14,6 +14,7 @@ A small todo service, mirroring the domain of [`examples/todo`](../examples/todo
 | `todos.get` | `GET /rpc/todos.get?input={"id":42}` | `200`, one todo, or `404` if missing |
 | `todos.add` | `POST /rpc/todos.add` with `{"title":"buy milk"}` | `200`, created todo with `id` starting at `101` |
 | `todos.finish` | `POST /rpc/todos.finish` with `{"id":41}` | `200`, updated todo with `done:true` |
+| `todos.watch` | `POST /rpc/todos.watch` with `{}` (also `{"done":true\|false\|null}`) | `200 text/event-stream`, one `event: item` per matching todo in the store |
 | `todos.reset` | `POST /rpc/todos.reset` with `{}` | `200 {"count":100}` (not measured; resets state) |
 
 Todo JSON shape: `{"id":<number>,"title":"...","done":<bool>}`.
@@ -22,10 +23,10 @@ State rules shared by every server:
 
 - **Seed:** 100 todos, ids `1..100`, title `"todo <id>"`, `done = (id % 2 === 0)`, ascending order.
 - **Add:** title must be a string of length 1..100; `nextId` starts at `101`; if the store has fewer than 200 items it appends, otherwise it overwrites slot `(id - 1) % 200`. This ring buffer keeps memory bounded during long write runs.
-- **Validation:** invalid input returns `422` JSON; missing todo on `get`/`finish` returns `404` JSON.
+- **Validation:** invalid input returns `422` JSON; missing todo on `get`/`finish` returns `404` JSON. `todos.watch` uses the same `Filter` input and rejects a non-boolean `done` with `422` JSON.
 - **Reset:** the benchmark calls `todos.reset` before each scenario's warmup/measurement so every scenario starts from the same seed state (for `todos.add` the warmup and measured windows share one run as usual).
 
-Before measuring each server on every run, `bench.mjs` verifies the full contract: seeded list (all, `done:true`, `done:false`), `get` hit/miss/invalid id, `add` valid/empty/101-char/100-char title, `finish` update/miss/invalid id, and that `reset` restores the seed.
+Before measuring each server on every run, `bench.mjs` verifies the full contract: seeded list (all, `done:true`, `done:false`), `watch` SSE (all/filtered items in order, `text/event-stream`, invalid filter), `get` hit/miss/invalid id, `add` valid/empty/101-char/100-char title, `finish` update/miss/invalid id, and that `reset` restores the seed.
 
 Measured scenarios (each target gets the same requests):
 
@@ -33,6 +34,7 @@ Measured scenarios (each target gets the same requests):
 - **`get`** — reads one todo via JSON query input (small read payload)
 - **`add`** — validates and creates a todo in the bounded store (small write payload)
 - **`update`** (`todos.finish`) — validates and mutates an existing todo (small write payload)
+- **`stream`** (`todos.watch`) — streams the matching todos as Server-Sent Events (100 `event: item` frames for the seed state, ~6 KB total)
 
 Metrics collected with `oha`:
 
@@ -43,7 +45,7 @@ Metrics collected with `oha`:
 
 The report is the **median of 3 independent server process runs**; target/scenario order rotates between runs and short cooldowns are applied. Raw runs are kept in `results/latest.json`.
 
-**Not covered right now:** Hyper's TechEmpower-style raw routes (`/plaintext`, `/json`, `/users/:id`, `POST /users`), pipelining, WebSockets/SSE, streaming, multipart uploads, lifecycle hooks/plugins, OpenAPI docs, DB work, TLS, parameterized routes, multi-worker pools, mixed concurrent read/write traffic, or JS bundle size.
+**Not covered right now:** Hyper's TechEmpower-style raw routes (`/plaintext`, `/json`, `/users/:id`, `POST /users`), pipelining, WebSockets, live SSE producers/subscriptions (shipped streaming is finite buffered SSE), multipart uploads, lifecycle hooks/plugins, OpenAPI docs, DB work, TLS, parameterized routes, multi-worker pools, mixed concurrent read/write traffic, or JS bundle size.
 
 ## Targets
 
@@ -64,13 +66,15 @@ The report is the **median of 3 independent server process runs**; target/scenar
 | `Gin` | [`servers/gin/main.go`](servers/gin/main.go) | Go (4106) | Gin binding on `add`; manual JSON checks on other routes; mutex-protected store |
 | `Echo` | [`servers/echo/main.go`](servers/echo/main.go) | Go (4108) | manual JSON validation; mutex-protected store |
 
+Every target also serves `todos.watch` as `text/event-stream`, writing one `event: item` frame per matching todo. Blood uses `rpc.stream` / `r.stream` (buffered SSE); the other targets use their native streaming response or SSE helper while keeping the same wire format and filter semantics.
+
 ## Hyper parity
 
 Hyper's published benchmark compares 12 frameworks: Hyper (minimal), Hono, Elysia v2 RC, Elysia, h3, Fastify, Gin, Express, Koa, Nest, Echo and Laravel. `blood-bench` includes **all 12**, plus `blood-rpc` and the raw `Bun.serve` baseline.
 
 Important differences from Hyper's published table:
 
-- Hyper measures TechEmpower-style routes (`GET /plaintext`, `GET /json`, `GET /users/:id?name=ada`, `POST /users`) with pipeline depth 16 for plaintext. `blood-bench` instead runs a **realistic todo CRUD RPC suite** over the shared blood-rpc wire contract so **blood-rpc can participate without special-casing**; results are comparative across these 14 targets, not directly comparable to Hyper's published numbers.
+- Hyper measures TechEmpower-style routes (`GET /plaintext`, `GET /json`, `GET /users/:id?name=ada`, `POST /users`) with pipeline depth 16 for plaintext. `blood-bench` instead runs a **realistic todo CRUD + SSE RPC suite** over the shared blood-rpc wire contract so **blood-rpc can participate without special-casing**; results are comparative across these 14 targets, not directly comparable to Hyper's published numbers.
 - Hyper's published data uses Bun 1.5.0 with AOT-compiled binaries (`bun compile --production --trim`). Here the Bun family runs via `bun run` (JIT) on Bun 1.4.4.
 - Hyper's `realWorldRps` is the average of Params+query and JSON POST; not a separate measurement here. We report per-operation throughput, latency percentiles, startup and peak RSS; bundle size is not tracked.
 - Hyper runs Go targets with `GOMAXPROCS=1`; we do the same for Gin and Echo. Hyper uses `MINIMAL_SECURITY` for Hyper; our Hyper target does too.
@@ -111,7 +115,7 @@ Prerequisites:
 ```sh
 cd blood-bench
 bun install          # once
-bun run bench        # full run: 14 targets x 3 runs x 4 scenarios x (3s measured + 1s warmup), ~12+ min
+bun run bench        # full run: 14 targets x 3 runs x 5 scenarios x (3s measured + 1s warmup), ~15+ min
 ```
 
 The default run:
@@ -403,6 +407,7 @@ curl 'http://127.0.0.1:4101/rpc/todos.list?input=%7B%7D'
 curl 'http://127.0.0.1:4101/rpc/todos.get?input=%7B%22id%22%3A42%7D'
 curl --json '{"title":"buy milk"}' http://127.0.0.1:4101/rpc/todos.add
 curl --json '{"id":41}' http://127.0.0.1:4113/rpc/todos.finish
+curl -N --json '{}' http://127.0.0.1:4101/rpc/todos.watch
 ```
 
 ## Fairness notes

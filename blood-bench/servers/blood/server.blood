@@ -10,6 +10,9 @@ pub layer App.Bench: rpc.App needs { Store } {
         r.on(ADD) { input => Store.add(input.title) }?
         r.on(FINISH) { input => Store.finish(input.id) ?? fail no_todo(input.id) }?
         r.on(RESET) { _ => Count { count: Store.reset() } }?
+        r.stream(WATCH) { move input, out =>
+            for t in move Store.list(input.done) { out.send(t) }
+        }?
     }
 }
 

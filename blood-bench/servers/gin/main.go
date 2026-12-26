@@ -148,6 +148,25 @@ func main() {
 		c.JSON(http.StatusOK, todo)
 	})
 
+	router.POST("/rpc/todos.watch", func(c *gin.Context) {
+		var input FilterInput
+		if err := c.ShouldBindJSON(&input); err != nil {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "invalid input"})
+			return
+		}
+		c.Header("Content-Type", "text/event-stream; charset=utf-8")
+		c.Header("Cache-Control", "no-cache")
+		c.Status(http.StatusOK)
+		for _, todo := range store.list(input.Done) {
+			data, err := json.Marshal(todo)
+			if err != nil {
+				continue
+			}
+			fmt.Fprintf(c.Writer, "event: item\ndata: %s\n\n", data)
+			c.Writer.Flush()
+		}
+	})
+
 	router.POST("/rpc/todos.add", func(c *gin.Context) {
 		var input NewTodo
 		if err := c.ShouldBindJSON(&input); err != nil {

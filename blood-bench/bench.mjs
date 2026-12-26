@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // blood-bench: compare blood-rpc with Bun.serve, Elysia (1 and 2 RC), Hono, h3, Hyper,
-// Fastify, Koa, Express, Nest, Laravel, Gin and Echo on the same todo CRUD RPC API.
+// Fastify, Koa, Express, Nest, Laravel, Gin and Echo on the same todo CRUD + SSE RPC API.
 //
 // For each target the script builds/starts the server, verifies the shared contract,
 // warms it up, then runs `oha` and records throughput, latency percentiles, RSS and
@@ -70,6 +70,13 @@ const SCENARIOS = {
 		path: '/rpc/todos.finish',
 		headers: JSON_HEADERS,
 		body: JSON.stringify({ id: 41 })
+	},
+	stream: {
+		label: 'todos.watch — POST /rpc/todos.watch (100-todo SSE stream)',
+		method: 'POST',
+		path: '/rpc/todos.watch',
+		headers: { ...JSON_HEADERS, accept: 'text/event-stream' },
+		body: JSON.stringify({})
 	}
 }
 
@@ -625,6 +632,55 @@ async function expectStatus(base, label, init, expectedStatus) {
 	return requestJson(base, label, init, expectedStatus)
 }
 
+function parseSseItems(text, label) {
+	if (!text.endsWith('\n\n')) {
+		throw new Error(`${label}: SSE body did not end with a blank line: ${JSON.stringify(text.slice(-80))}`)
+	}
+	const items = []
+	for (const block of text.slice(0, -2).split('\n\n')) {
+		if (block === '') continue
+		let eventName = null
+		const dataLines = []
+		for (const line of block.split('\n')) {
+			if (line.startsWith('event:')) eventName = line.slice(6).trimStart()
+			else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart())
+			else if (line.startsWith(':')) continue
+			else throw new Error(`${label}: unexpected SSE line ${JSON.stringify(line)}`)
+		}
+		if (eventName !== 'item') {
+			throw new Error(`${label}: expected an "item" event, got ${JSON.stringify(eventName)}`)
+		}
+		try {
+			items.push(JSON.parse(dataLines.join('\n')))
+		} catch {
+			throw new Error(`${label}: SSE item data is not JSON: ${JSON.stringify(dataLines.join('\n'))}`)
+		}
+	}
+	return items
+}
+
+async function expectSse(base, label, init, expected) {
+	const res = await fetch(base + init.path, {
+		method: init.method,
+		headers: init.headers ?? {},
+		body: init.body
+	})
+	const text = await res.text()
+	if (res.status !== 200) {
+		throw new Error(`${label}: expected 200, got ${res.status}: ${text}`)
+	}
+	const contentType = (res.headers.get('content-type') ?? '').toLowerCase()
+	const media = contentType.split(';')[0].trim()
+	if (media !== 'text/event-stream') {
+		throw new Error(`${label}: expected a text/event-stream content type, got ${JSON.stringify(contentType)}: ${text}`)
+	}
+	const parsed = parseSseItems(text, label)
+	if (!isDeepStrictEqual(parsed, expected)) {
+		throw new Error(`${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(parsed)}`)
+	}
+	return parsed
+}
+
 const listReq = (input = {}) => ({
 	method: 'GET',
 	path: `/rpc/todos.list?input=${encodeURIComponent(JSON.stringify(input))}`,
@@ -640,6 +696,12 @@ const postReq = (path, body) => ({
 	path,
 	headers: JSON_HEADERS,
 	body: JSON.stringify(body)
+})
+const watchReq = (input = {}) => ({
+	method: 'POST',
+	path: '/rpc/todos.watch',
+	headers: { ...JSON_HEADERS, accept: 'text/event-stream' },
+	body: JSON.stringify(input)
 })
 
 async function resetState(base, label = 'todos.reset') {
@@ -663,6 +725,11 @@ async function verifyContract(base) {
 	await expectStatus(base, 'get missing', getReq(999999), 404)
 	await expectStatus(base, 'get invalid id', getReq('x'), 422)
 	await expectStatus(base, 'get missing input', { method: 'GET', path: '/rpc/todos.get', headers: {} }, 422)
+	// Stream: SSE framing, ordering, filter and validation.
+	await expectSse(base, 'watch all', watchReq({}), SEED_TODOS)
+	await expectSse(base, 'watch done=true', watchReq({ done: true }), SEED_TODOS.filter((todo) => todo.done))
+	await expectSse(base, 'watch done=false', watchReq({ done: false }), SEED_TODOS.filter((todo) => !todo.done))
+	await expectStatus(base, 'watch invalid done', watchReq({ done: 'yes' }), 422)
 	// Writes: add with validation + 100-char boundary.
 	await expectDeep(base, 'add valid', postReq('/rpc/todos.add', { title: 'buy milk' }), {
 		id: 101,
@@ -999,7 +1066,7 @@ function renderMarkdown(summary, opts, targetKeys, scenarioKeys) {
 		'- Bun (JIT via `bun run`): Bun.serve, Elysia, Elysia 2 RC, Hono, h3, Hyper (MINIMAL_SECURITY). Node.js: Fastify, Koa, Express, Nest. Native: blood-rpc (Blood `--release`), Gin and Echo (`go build`, GOMAXPROCS=1). PHP: Laravel (Octane + FrankenPHP worker).'
 	)
 	lines.push(
-		'- Contract checks before each run: seeded todo list/get/filter, add + finish writes, 100-char title boundary, 422 invalid input, 404 missing todo, and reset restore.'
+		'- Contract checks before each run: seeded todo list/get/filter, SSE watch stream (all/filter, event order and framing), add + finish writes, 100-char title boundary, 422 invalid input, 404 missing todo, and reset restore.'
 	)
 	lines.push('- Load generator `oha` runs on the same machine; treat numbers as comparative, not maximum capacity.')
 	lines.push('')

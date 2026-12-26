@@ -3,6 +3,7 @@
 import Koa from 'koa'
 import Router from '@koa/router'
 import { bodyParser } from '@koa/bodyparser'
+import { Readable } from 'node:stream'
 
 const PORT = 4110
 const SEED_COUNT = 100
@@ -114,6 +115,24 @@ router.get('/rpc/todos.get', (ctx) => {
 	const todo = getTodo(input)
 	if (todo === null) return notFound(ctx)
 	ctx.body = todo
+})
+
+function* sseFrames(items) {
+	for (const todo of items) {
+		yield `event: item\ndata: ${JSON.stringify(todo)}\n\n`
+	}
+}
+
+router.post('/rpc/todos.watch', (ctx) => {
+	const body = ctx.request.body
+	if (ctx.state.invalidBody || !isPlainObject(body)) return badInput(ctx)
+	const done = body.done
+	if (done !== undefined && done !== null && typeof done !== 'boolean') return badInput(ctx)
+	const items = typeof done === 'boolean' ? todos.filter((todo) => todo.done === done) : todos
+	ctx.status = 200
+	ctx.set('Content-Type', 'text/event-stream; charset=utf-8')
+	ctx.set('Cache-Control', 'no-cache')
+	ctx.body = Readable.from(sseFrames(items))
 })
 
 router.post('/rpc/todos.add', (ctx) => {

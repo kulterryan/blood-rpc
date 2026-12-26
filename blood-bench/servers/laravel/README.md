@@ -24,9 +24,10 @@ stay stateless: `bootstrap/app.php` mounts only `routes/api.php` with
 | `GET /rpc/todos.get?input=...` | JSON `{"id":<int >=0>}` | `200` todo; invalid id/JSON → `422`; missing → `404` |
 | `POST /rpc/todos.add` | JSON `{"title":"..."}` (`strlen` 1..100) | `200` created `{id,title,done:false}`; invalid → `422`; appends while `<200`, else overwrites index `(id-1) % 200` |
 | `POST /rpc/todos.finish` | JSON `{"id":<int >=0>}` | `200` updated todo (`done:true`); invalid → `422`; missing → `404` |
+| `POST /rpc/todos.watch` | JSON `{}` / `{"done":null\|true\|false}` | `200` streamed `text/event-stream` with one `event: item` per matching todo; non-bool `done`/bad JSON → `422` |
 
 Errors are JSON: `422` `{"error":"invalid input"}`, `404` `{"error":"not found"}`.
-All responses use Laravel `response()->json(...)` (`application/json`).
+JSON responses use Laravel `response()->json(...)` (`application/json`); `todos.watch` uses `response()->stream(...)` with `text/event-stream`.
 
 ## Files
 

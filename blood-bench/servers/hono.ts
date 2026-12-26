@@ -1,5 +1,6 @@
 // Hono benchmark server for the todo CRUD RPC contract. Run with `bun run servers/hono.ts`.
 import { Hono } from 'hono'
+import { streamSSE } from 'hono/streaming'
 
 const PORT = 4103
 const SEED_COUNT = 100
@@ -76,6 +77,21 @@ app.get('/rpc/todos.get', (c) => {
 	const todo = todos.find((item) => item.id === input.id)
 	if (!todo) return c.json({ error: 'not found' }, 404)
 	return c.json(todo)
+})
+
+app.post('/rpc/todos.watch', async (c) => {
+	const body = await readJsonObject(c)
+	if (body === null) return c.json({ error: 'invalid input' }, 422)
+	const done = body.done
+	if (done !== undefined && done !== null && typeof done !== 'boolean') {
+		return c.json({ error: 'invalid input' }, 422)
+	}
+	const items = typeof done === 'boolean' ? todos.filter((todo) => todo.done === done) : todos
+	return streamSSE(c, async (stream) => {
+		for (const todo of items) {
+			await stream.writeSSE({ event: 'item', data: JSON.stringify(todo) })
+		}
+	})
 })
 
 app.post('/rpc/todos.add', async (c) => {

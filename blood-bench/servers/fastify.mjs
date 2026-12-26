@@ -3,6 +3,7 @@
 // todos.list / todos.get (GET ?input=<json>) and todos.add / todos.finish /
 // todos.reset (POST JSON). In-memory state is seeded with 100 todos and capped at 200.
 import Fastify from 'fastify'
+import { Readable } from 'node:stream'
 
 const PORT = 4109
 const SEED_COUNT = 100
@@ -70,6 +71,27 @@ app.get('/rpc/todos.get', async (request, reply) => {
 	const todo = todos.find((item) => item.id === input.id)
 	if (todo === undefined) return reply.code(404).send({ error: 'not found' })
 	return todo
+})
+
+function* sseFrames(items) {
+	for (const todo of items) {
+		yield `event: item\ndata: ${JSON.stringify(todo)}\n\n`
+	}
+}
+
+app.post('/rpc/todos.watch', async (request, reply) => {
+	const body = request.body
+	if (!isRecord(body)) return reply.code(422).send({ error: 'invalid input' })
+	const done = body.done
+	if (done !== undefined && done !== null && typeof done !== 'boolean') {
+		return reply.code(422).send({ error: 'invalid input' })
+	}
+	const items = typeof done === 'boolean' ? todos.filter((todo) => todo.done === done) : todos
+	return reply
+		.code(200)
+		.header('Content-Type', 'text/event-stream; charset=utf-8')
+		.header('Cache-Control', 'no-cache')
+		.send(Readable.from(sseFrames(items)))
 })
 
 app.post('/rpc/todos.add', async (request, reply) => {

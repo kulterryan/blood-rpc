@@ -61,7 +61,7 @@ Package {
     deps: [
         Dep {
             name: "rpc"
-            source: .Git { url: "https://github.com/kulterryan/blood-rpc.git", tag: "v0.1.1", path: "rpc" }
+            source: .Git { url: "https://github.com/kulterryan/blood-rpc.git", tag: "v0.1.2", path: "rpc" }
             caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
     ]
@@ -97,7 +97,7 @@ The repo pins its Blood version in `workspace.blood`, and `blood` downloads that
 
 ## ⚖️ Benchmarks
 
-[`blood-bench`](blood-bench) compares blood-rpc with the frameworks Hyper benchmarks — Bun.serve, ElysiaJS (1.4 and 2.0 RC), HonoJS, h3, Hyper, Fastify, Koa, Express, Nest, Laravel, Gin and Echo — on the same realistic todo CRUD RPC API (list, get, add, finish with validation and bounded in-memory state): throughput, p50/p95/p99 latency, startup time and peak RSS, measured with `oha`. See [`blood-bench/README.md`](blood-bench/README.md) for the current results, what is being tested, and how to reproduce them:
+[`blood-bench`](blood-bench) compares blood-rpc with the frameworks Hyper benchmarks — Bun.serve, ElysiaJS (1.4 and 2.0 RC), HonoJS, h3, Hyper, Fastify, Koa, Express, Nest, Laravel, Gin and Echo — on the same realistic todo CRUD + SSE streaming RPC API (list, get, add, finish, and watch streaming, with validation and bounded in-memory state): throughput, p50/p95/p99 latency, startup time and peak RSS, measured with `oha`. See [`blood-bench/README.md`](blood-bench/README.md) for the current results, what is being tested, and how to reproduce them:
 
 ```sh
 cd blood-bench && bun install && bun run bench
@@ -178,7 +178,7 @@ r.stream(TICKS) { move input, out =>
 
 Items go out in order, one Server-Sent Event each: `event: item` with the item's JSON as its `data`. A handler failure is an ordinary JSON error response with the matching status. `StreamProc` and `Proc` are separate types, so a stream can't accidentally be registered with `r.on` or called with `api.call`.
 
-In v0.1.1 this is **buffered SSE**: the handler runs to completion before the response starts, so it fits finite result sets, not live token feeds or long-lived producers. Once the response starts, items are sent as a chunked Server-Sent Events stream and the client can stop reading early.
+In v0.1.2 this is **buffered SSE**: the handler runs to completion before the response starts, so it fits finite result sets, not live token feeds or long-lived producers. Once the response starts, items are sent as a chunked Server-Sent Events stream and the client can stop reading early.
 
 On the client, `collect` waits for the whole stream and returns its items; `stream` gives each item to your callback as it arrives, and returning `false` stops reading and closes the stream:
 
@@ -210,7 +210,7 @@ data: {"n":2}
 - **Incremental client delivery:** use `http.Client.Live` or `http.Client.Reactor` through `http.Call.FromClient` so the client reads events from the response body as they arrive. `http.ClientFetch` buffers the response before `stream` sees it, and `rpc.Call.Loopback` buffers it in tests.
 - **HTTP details:** the response is `text/event-stream; charset=utf-8` with chunked framing and no `Content-Length`. CORS and `r.calls("admin.")` guards apply to streams like any other procedure.
 - **Contract:** OpenAPI lists each stream under `text/event-stream` with the item schema.
-- **Not yet:** live producers, subscriptions, and client-to-server streams; v0.1.1 is buffered SSE only.
+- **Not yet:** live producers, subscriptions, and client-to-server streams; v0.1.2 is buffered SSE only.
 
 ## 🩸 In the bloodstream
 

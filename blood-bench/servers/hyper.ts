@@ -38,6 +38,25 @@ function notFound() {
 	return Response.json({ error: 'not found' }, { status: 404 })
 }
 
+function sseResponse(items: Todo[]) {
+	const encoder = new TextEncoder()
+	const stream = new ReadableStream<Uint8Array>({
+		start(controller) {
+			for (const todo of items) {
+				controller.enqueue(encoder.encode(`event: item\ndata: ${JSON.stringify(todo)}\n\n`))
+			}
+			controller.close()
+		}
+	})
+	return new Response(stream, {
+		status: 200,
+		headers: {
+			'content-type': 'text/event-stream; charset=utf-8',
+			'cache-control': 'no-cache'
+		}
+	})
+}
+
 function parseJsonInput(input: string): unknown {
 	try {
 		return JSON.parse(input) as unknown
@@ -51,6 +70,8 @@ const idSchema = v.pipe(v.number(), v.integer(), v.minValue(0))
 const listInputSchema = v.object({
 	done: v.optional(v.nullable(v.boolean())),
 })
+
+const watchInputSchema = listInputSchema
 
 const getInputSchema = v.object({ id: idSchema })
 const addInputSchema = v.object({
@@ -92,6 +113,12 @@ app.get('/rpc/todos.get', { query: getQuerySchema }, ({ query }) => {
 	const todo = todos.find((item) => item.id === query.id)
 	if (todo === undefined) return notFound()
 	return todo
+})
+
+app.post('/rpc/todos.watch', { body: watchInputSchema }, ({ body }) => {
+	const done = body.done
+	const items = done === undefined || done === null ? todos : todos.filter((todo) => todo.done === done)
+	return sseResponse(items)
 })
 
 app.post('/rpc/todos.add', { body: addInputSchema }, ({ body }) => {

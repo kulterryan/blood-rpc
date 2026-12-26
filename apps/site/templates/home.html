@@ -4,7 +4,7 @@
       <h1>Typed RPC that runs in your veins.</h1>
       <p>A small RPC framework for <a href="https://blood-lang.org">Blood</a>, in the spirit of <a href="https://elysiajs.com">Elysia</a>. One type. Server and client. Same bloodline.</p>
       <div class="actions">
-        <a class="button" href="guide/#install">Install v0.1.1</a>
+        <a class="button" href="guide/#install">Install v0.1.2</a>
         <a class="button quiet" href="https://github.com/kulterryan/blood-rpc">View on GitHub</a>
       </div>
     </div>
@@ -86,10 +86,11 @@
 <section class="streaming">
   <div class="wrap split">
     <div>
-      <p class="eyebrow">New in v0.1.1</p>
+      <p class="eyebrow">Typed SSE streaming</p>
       <h2>One const, a stream of answers</h2>
       <p>Some answers don't fit in one value. A <code>stream</code> procedure shares its <code>const</code> the same way: the server emits typed items with <code>out.send(..)</code>, and the client reads them as Server-Sent Events.</p>
-      <p><code>api.collect</code> waits for the whole stream; <code>api.stream</code> hands each item to a callback, and returning <code>false</code> stops early. The same <code>rpc.Error</code> codes cross the wire, and OpenAPI lists streams under <code>text/event-stream</code>. Handlers finish before the response opens, so v0.1.1 is buffered SSE for finite result sets: no live producers or subscriptions yet.</p>
+      <p><code>api.collect</code> waits for the whole stream; <code>api.stream</code> hands each item to a callback, and returning <code>false</code> stops early. The same <code>rpc.Error</code> codes cross the wire, and OpenAPI lists streams under <code>text/event-stream</code>. Handlers finish before the response opens, so streaming is buffered SSE for finite result sets: no live producers or subscriptions yet.</p>
+      <p>The same contract is benchmarked too: <code>todos.watch</code> streams 100 todos over SSE in <a href="https://github.com/kulterryan/blood-rpc/tree/main/blood-bench">blood-bench</a>, alongside the CRUD scenarios, across blood-rpc and 13 other frameworks.</p>
       <figure class="code wraps"><figcaption>What goes over the wire</figcaption>{{stream_wire}}</figure>
     </div>
     <div class="stack">
@@ -114,7 +115,7 @@
   <div class="wrap split">
     <div>
       <h2>Before you bleed</h2>
-      <p>Read the side effects first. This is v0.1.1 of a framework for a language that is itself early pre-alpha.</p>
+      <p>Read the side effects first. This is v0.1.2 of a framework for a language that is itself early pre-alpha.</p>
       <div class="actions">
         <a class="button" href="guide/#install">Read the install steps</a>
         <a class="button quiet" href="https://github.com/kulterryan/blood-rpc/tree/main/examples/todo">See the todo example</a>
