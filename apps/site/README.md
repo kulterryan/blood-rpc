@@ -13,3 +13,5 @@ blood run site.main           # rebuild dist/, which is committed and deployed a
 - `dist/` is committed and deployed as-is; CI rebuilds it and fails if the committed copy is stale.
 - The fonts keep their own licenses: Atkinson is under the SIL Open Font License, Go Mono under a BSD license. Both are in [`LICENSE.txt`](public/fonts/LICENSE.txt).
 - Benchmark numbers and scenario charts come from [`blood-bench/results/latest.json`](../../blood-bench/results/latest.json); edit nothing by hand. The `todos.watch` stream chart appears only when the results include a `stream` scenario.
+- Canonical links, Open Graph and Twitter tags, JSON-LD, `robots.txt` and `sitemap.xml` all derive from `ORIGIN` in [`pages.blood`](pages.blood). Update it if the site moves to a custom domain.
+- `public/og.png` is the 1200×630 social preview card. Its source is [`og-card.html`](og-card.html), rendered at that size with headless Chrome.

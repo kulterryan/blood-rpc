@@ -16,6 +16,8 @@ pub fn build() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.
     std.sys.Fs.make_dir_all("$OUT/guide")?
     std.sys.write_text("$OUT/index.html", home(layout, template("home")?, readme, results)?)?
     std.sys.write_text("$OUT/guide/index.html", guide(layout, template("guide")?, readme)?)?
+    std.sys.write_text("$OUT/robots.txt", robots())?
+    std.sys.write_text("$OUT/sitemap.xml", sitemap())?
     copy_dir("$HERE/public", OUT)?
     std.sys.Stdio.eprintln("built $OUT/")
 }

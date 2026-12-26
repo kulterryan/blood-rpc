@@ -188,7 +188,45 @@ test "the site builds from the README as it is" {
         assert guide.contains("<li><a href=\"#install\">Install</a></li>")
         assert guide.contains("<h2 id=\"streaming\">")
         assert guide.contains("<li><a href=\"#streaming\">Streaming</a></li>")
+        assert guide.contains("href=\"#streaming\"") && !guide.contains("href=\"#-streaming\"")
         assert guide.contains("<aside class=\"warning\">") && !guide.contains("[!WARNING]")
         assert !guide.contains("href=\"examples/")
     }
+}
+
+test "pages carry SEO, social and structured data signals" {
+    provide { std.sys.Host } {
+        let readme = std.sys.Fs.read_text("README.md")?
+        let layout = std.sys.Fs.read_text("apps/site/templates/layout.html")?
+        let results = std.sys.Fs.read_text("blood-bench/results/latest.json")?
+        let home = site.home(layout, std.sys.Fs.read_text("apps/site/templates/home.html")?, readme, results)?
+        assert home.contains("<link rel=\"canonical\" href=\"${site.ORIGIN}/\">")
+        assert home.contains("<meta property=\"og:image\" content=\"${site.ORIGIN}/og.png\">")
+        assert home.contains("<meta property=\"og:type\" content=\"website\">")
+        assert home.contains("<meta name=\"twitter:card\" content=\"summary_large_image\">")
+        assert home.contains("<meta name=\"robots\" content=\"index, follow")
+        assert home.contains("\"@type\": \"WebSite\"")
+        assert home.contains("\"@type\": \"SoftwareApplication\"")
+        assert home.contains("\"@type\": \"FAQPage\"")
+        assert home.contains("id=\"faq\"") && home.contains("What is blood-rpc?")
+        assert !home.contains("{{")
+        let guide = site.guide(layout, std.sys.Fs.read_text("apps/site/templates/guide.html")?, readme)?
+        assert guide.contains("<title>blood-rpc Guide: Install, Procedures, Handlers and Streaming</title>")
+        assert guide.contains("<link rel=\"canonical\" href=\"${site.ORIGIN}/guide/\">")
+        assert guide.contains("<meta property=\"og:type\" content=\"article\">")
+        assert guide.contains("\"@type\": \"TechArticle\"")
+        assert guide.contains("\"@type\": \"BreadcrumbList\"")
+        assert guide.contains("\"@type\": \"HowTo\"")
+        assert guide.contains("<h1>blood-rpc guide</h1>")
+        assert !guide.contains("{{")
+    }
+}
+
+test "robots.txt and sitemap.xml point at the public origin" {
+    assert site.robots() == "User-agent: *\nAllow: /\n\nSitemap: ${site.ORIGIN}/sitemap.xml\n"
+    let map = site.sitemap()
+    assert map.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
+    assert map.contains("<loc>${site.ORIGIN}/</loc>")
+    assert map.contains("<loc>${site.ORIGIN}/guide/</loc>")
+    assert map.ends_with("</urlset>\n")
 }

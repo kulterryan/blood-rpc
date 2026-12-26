@@ -64,7 +64,9 @@ pub fn render_guide(readme: str) -> (str, str) fails { Broken } {
                     .replace("<table>", "<div class=\"scroll\" tabindex=\"0\"><table>")
                     .replace("</table>", "</table></div>")
                     .replace("<blockquote>\n<p>[!WARNING]\n", "<aside class=\"warning\"><p>")
-                    .replace("</blockquote>", "</aside>"))
+                    .replace("</blockquote>", "</aside>")
+                    // GitHub keeps a leading dash where an emoji heading starts; our guide ids do not.
+                    .replace("href=\"#-streaming\"", "href=\"#streaming\""))
             }
         }
     }

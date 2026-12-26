@@ -1,6 +1,10 @@
 /// The two pages, made from the templates and the repository's README.
 namespace site
 
+/// The public origin used by canonical links, Open Graph, JSON-LD, robots.txt and sitemap.xml.
+/// Change this to the deployed origin (for example a custom domain) before publishing elsewhere.
+pub const ORIGIN: str = "https://blood-rpc-web.workers.dev"
+
 /// The page's templates and the README no longer fit together.
 @derive(Eq, Show)
 pub struct Broken { pub why: str }
@@ -25,7 +29,11 @@ pub fn home(layout: str, body: str, readme: str, results: str) -> str fails { Br
     fill(layout, [
         ("page", "home"),
         ("title", "blood-rpc: typed JSON-RPC 2.0 and SSE for Blood"),
-        ("description", "A small typed RPC framework for Blood: JSON-RPC 2.0 over HTTP, typed SSE streams, one type shared by server and client, no code generation."),
+        ("description", "blood-rpc is a small typed RPC framework for Blood: JSON-RPC 2.0 over HTTP, typed SSE streams, one type shared by server and client, and no code generation."),
+        ("origin", ORIGIN),
+        ("canonical", "${ORIGIN}/"),
+        ("og_type", "website"),
+        ("json_ld", fill(HOME_JSON_LD, [("origin", ORIGIN)])?),
         ("root", "./"),
         ("guide_current", ""),
         ("main", main),
@@ -36,13 +44,206 @@ pub fn guide(layout: str, body: str, readme: str) -> str fails { Broken } {
     let (toc, article) = render_guide(readme)?
     fill(layout, [
         ("page", "guide"),
-        ("title", "blood-rpc guide"),
-        ("description", "Install blood-rpc and write your first typed procedures, handlers, clients, streams and tests in Blood."),
+        ("title", "blood-rpc Guide: Install, Procedures, Handlers and Streaming"),
+        ("description", "Install blood-rpc, write typed procedures, handlers, clients, SSE streams and socket-free tests in Blood, and expose OpenAPI 3.1 to every other language."),
+        ("origin", ORIGIN),
+        ("canonical", "${ORIGIN}/guide/"),
+        ("og_type", "article"),
+        ("json_ld", fill(GUIDE_JSON_LD, [("origin", ORIGIN)])?),
         ("root", "../"),
         ("guide_current", " aria-current=\"page\""),
         ("main", fill(body, [("toc", toc), ("article", article)])?),
     ])?
 }
+
+/// `robots.txt`, including the sitemap location.
+pub fn robots() -> str {
+    "User-agent: *\nAllow: /\n\nSitemap: ${ORIGIN}/sitemap.xml\n"
+}
+
+/// `sitemap.xml` listing both pages.
+pub fn sitemap() -> str {
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n"
+    for path in ["", "guide/"] {
+        out.push("  <url>\n    <loc>${ORIGIN}/${path}</loc>\n  </url>\n")
+    }
+    out.push("</urlset>\n")
+    out
+}
+
+priv const HOME_JSON_LD: str = r#"{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "{{origin}}/#website",
+      "url": "{{origin}}/",
+      "name": "blood-rpc",
+      "description": "A small typed RPC framework for Blood: JSON-RPC 2.0 over HTTP, typed SSE streams, one type shared by server and client, and no code generation.",
+      "inLanguage": "en",
+      "publisher": { "@id": "{{origin}}/#person" }
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": "{{origin}}/#software",
+      "name": "blood-rpc",
+      "url": "{{origin}}/",
+      "description": "A small typed RPC framework for the Blood programming language with JSON-RPC 2.0 over HTTP, typed SSE streams, shared server and client types, and no code generation.",
+      "applicationCategory": "DeveloperApplication",
+      "applicationSubCategory": "RPC framework",
+      "operatingSystem": "Linux, macOS",
+      "programmingLanguage": "Blood",
+      "softwareVersion": "0.2.0",
+      "license": "https://github.com/kulterryan/blood-rpc/blob/main/LICENSE",
+      "codeRepository": "https://github.com/kulterryan/blood-rpc",
+      "downloadUrl": "https://github.com/kulterryan/blood-rpc/tree/v0.2.0",
+      "featureList": [
+        "Typed RPC procedures shared by server and client",
+        "JSON-RPC 2.0 over HTTP with batches and notifications",
+        "Typed Server-Sent Events streaming",
+        "Type validation before handlers run",
+        "In-memory loopback tests without sockets",
+        "OpenAPI 3.1 for other languages"
+      ],
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "author": { "@id": "{{origin}}/#person" },
+      "sameAs": ["https://github.com/kulterryan/blood-rpc"]
+    },
+    {
+      "@type": "Person",
+      "@id": "{{origin}}/#person",
+      "name": "Aryan Chaurasia",
+      "url": "https://github.com/kulterryan",
+      "sameAs": ["https://github.com/kulterryan"]
+    },
+    {
+      "@type": "FAQPage",
+      "@id": "{{origin}}/#faq",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "What is blood-rpc?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "blood-rpc is a small typed RPC framework for the Blood programming language, in the spirit of Elysia. A procedure is a const shared by the server and the client, so their types cannot disagree and no code generation is needed."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does blood-rpc speak JSON-RPC 2.0?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. The canonical endpoint is POST /rpc, with standard method calls, batches, notifications and integer error codes. Typed rpc.Error details are preserved in error.data, and an OpenAPI 3.1 document is available at /openapi.json."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does blood-rpc support streaming?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. A stream procedure emits typed items as Server-Sent Events (SSE). api.collect waits for the whole stream, while api.stream passes each item to a callback. Streaming is currently buffered for finite result sets; live producers and subscriptions are not supported yet."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can other languages call a blood-rpc server?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. Blood clients share the procedure const directly. Any other language can call POST /rpc with JSON-RPC 2.0, use the native /rpc/{name} endpoints, or generate a client from the OpenAPI 3.1 document at /openapi.json."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "What do I need to run blood-rpc?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "You need Blood 0.0.23 or later. blood-rpc is v0.2.0 and early pre-alpha, so it is not recommended for production yet."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How does validation work?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "The type system is the validator. Refined types such as Title are checked before a handler runs, and invalid input becomes JSON-RPC -32602 Invalid params with the typed rpc.Error preserved in error.data."
+          }
+        }
+      ]
+    }
+  ]
+}"#
+
+priv const GUIDE_JSON_LD: str = r#"{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "TechArticle",
+      "@id": "{{origin}}/guide/#article",
+      "headline": "blood-rpc Guide: Install, Procedures, Handlers and Streaming",
+      "name": "blood-rpc guide",
+      "description": "Install blood-rpc, write typed procedures, handlers, clients, SSE streams and socket-free tests in Blood, and expose OpenAPI 3.1 to every other language.",
+      "url": "{{origin}}/guide/",
+      "mainEntityOfPage": { "@type": "WebPage", "@id": "{{origin}}/guide/" },
+      "inLanguage": "en",
+      "articleSection": "Documentation",
+      "author": {
+        "@type": "Person",
+        "name": "Aryan Chaurasia",
+        "url": "https://github.com/kulterryan",
+        "sameAs": ["https://github.com/kulterryan"]
+      },
+      "publisher": { "@type": "Person", "name": "Aryan Chaurasia", "url": "https://github.com/kulterryan" },
+      "isPartOf": { "@type": "WebSite", "name": "blood-rpc", "url": "{{origin}}/" },
+      "about": {
+        "@type": "SoftwareApplication",
+        "name": "blood-rpc",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Linux, macOS",
+        "programmingLanguage": "Blood"
+      }
+    },
+    {
+      "@type": "BreadcrumbList",
+      "@id": "{{origin}}/guide/#breadcrumb",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "Home", "item": "{{origin}}/" },
+        { "@type": "ListItem", "position": 2, "name": "Guide", "item": "{{origin}}/guide/" }
+      ]
+    },
+    {
+      "@type": "HowTo",
+      "@id": "{{origin}}/guide/#install-howto",
+      "name": "Install blood-rpc and start your first server",
+      "description": "Install Blood 0.0.23 or later, add blood-rpc to a Blood package, lock dependencies and run the server.",
+      "step": [
+        {
+          "@type": "HowToStep",
+          "position": 1,
+          "name": "Install Blood",
+          "text": "Install Blood 0.0.23 or later and start a project with blood new hello."
+        },
+        {
+          "@type": "HowToStep",
+          "position": 2,
+          "name": "Add the rpc dependency",
+          "text": "Create package.blood with the rpc dependency pointing at blood-rpc and add the required capability grants."
+        },
+        {
+          "@type": "HowToStep",
+          "position": 3,
+          "name": "Lock dependencies",
+          "text": "Run blood pkg lock to fetch the rpc package and approve its capabilities."
+        },
+        {
+          "@type": "HowToStep",
+          "position": 4,
+          "name": "Run the server",
+          "text": "Run blood run and call the greet procedure at http://127.0.0.1:7373/rpc with JSON-RPC 2.0."
+        }
+      ]
+    }
+  ]
+}"#
 
 /// Puts `values` in the `{{name}}` holes of `template`. Values are HTML and go in as they are.
 pub fn fill(template: str, values: Vec<(str, str)>) -> str fails { Broken } {
