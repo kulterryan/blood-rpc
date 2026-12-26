@@ -191,6 +191,10 @@ test "the site builds from the README as it is" {
         assert guide.contains("href=\"#streaming\"") && !guide.contains("href=\"#-streaming\"")
         assert guide.contains("<aside class=\"warning\">") && !guide.contains("[!WARNING]")
         assert !guide.contains("href=\"examples/")
+        assert guide.contains("href=\"https://github.com/kulterryan/blood-rpc/blob/main/CONTRIBUTING.md\"")
+        assert !guide.contains("href=\"CONTRIBUTING.md\"")
+        assert guide.contains("href=\"https://github.com/kulterryan/blood-rpc/tree/main/blood-bench\"")
+        assert guide.contains("href=\"https://github.com/kulterryan/blood-rpc/blob/main/blood-bench/README.md\"")
     }
 }
 
@@ -204,6 +208,7 @@ test "pages carry SEO, social and structured data signals" {
         assert home.contains("<meta property=\"og:image\" content=\"${site.ORIGIN}/og.png\">")
         assert home.contains("<meta property=\"og:type\" content=\"website\">")
         assert home.contains("<meta name=\"twitter:card\" content=\"summary_large_image\">")
+        assert home.contains("<link rel=\"alternate\" type=\"text/markdown\" href=\"${site.ORIGIN}/index.md\"")
         assert home.contains("<meta name=\"robots\" content=\"index, follow")
         assert home.contains("\"@type\": \"WebSite\"")
         assert home.contains("\"@type\": \"SoftwareApplication\"")
@@ -213,6 +218,7 @@ test "pages carry SEO, social and structured data signals" {
         let guide = site.guide(layout, std.sys.Fs.read_text("apps/site/templates/guide.html")?, readme)?
         assert guide.contains("<title>blood-rpc Guide: Install, Procedures, Handlers and Streaming</title>")
         assert guide.contains("<link rel=\"canonical\" href=\"${site.ORIGIN}/guide/\">")
+        assert guide.contains("<link rel=\"alternate\" type=\"text/markdown\" href=\"${site.ORIGIN}/guide/index.md\"")
         assert guide.contains("<meta property=\"og:type\" content=\"article\">")
         assert guide.contains("\"@type\": \"TechArticle\"")
         assert guide.contains("\"@type\": \"BreadcrumbList\"")
@@ -229,4 +235,63 @@ test "robots.txt and sitemap.xml point at the public origin" {
     assert map.contains("<loc>${site.ORIGIN}/</loc>")
     assert map.contains("<loc>${site.ORIGIN}/guide/</loc>")
     assert map.ends_with("</urlset>\n")
+}
+
+test "Accept negotiation prefers markdown only when ranked above html" {
+    assert site.prefers_markdown("text/markdown")
+    assert site.prefers_markdown("text/markdown, text/html;q=0.9")
+    assert site.prefers_markdown("text/html;q=0.5, text/markdown;q=0.9, */*;q=0.1")
+    assert site.prefers_markdown("text/markdown;level=1;q=0.8, application/json;q=0.9")
+    assert !site.prefers_markdown("")
+    assert !site.prefers_markdown("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+    assert !site.prefers_markdown("text/markdown, text/html")
+    assert !site.prefers_markdown("text/markdown;q=0, */*")
+    assert !site.prefers_markdown("*/*")
+    assert !site.prefers_markdown("text/*")
+    assert !site.prefers_markdown("text/markdown;q=0.5, text/html;q=0.8")
+}
+
+test "markdown twins, llms.txt and headers cover both pages" {
+    provide { std.sys.Host } {
+        let readme = std.sys.Fs.read_text("README.md")?
+        let results = std.sys.Fs.read_text("blood-bench/results/latest.json")?
+        let home_tpl = std.sys.Fs.read_text("apps/site/templates/home.md")?
+        let guide_tpl = std.sys.Fs.read_text("apps/site/templates/guide.md")?
+        let llms_tpl = std.sys.Fs.read_text("apps/site/templates/llms.txt")?
+        let home = site.home_document(home_tpl, readme, results)?
+        assert home.starts_with("---\n")
+        assert home.contains("# blood-rpc")
+        assert home.contains("| `todos.add` | 222,731 |")
+        assert home.contains("```blood")
+        assert home.contains("## FAQ")
+        assert home.contains("What is blood-rpc?")
+        assert !home.contains("{{")
+        let guide = site.guide_document(guide_tpl, readme)?
+        assert guide.contains("# blood-rpc guide")
+        assert guide.contains("## 🩸 First drop")
+        assert guide.contains("](${site.ORIGIN}/guide/#streaming)")
+        assert !guide.contains("](#-streaming)")
+        assert !guide.contains("](examples/")
+        assert guide.contains("https://github.com/kulterryan/blood-rpc/blob/main/examples/todo")
+        assert !guide.contains("{{")
+        let index = site.llms_document(llms_tpl)?
+        assert index.contains("${site.ORIGIN}/index.md")
+        assert index.contains("${site.ORIGIN}/guide/index.md")
+        assert index.contains("${site.ORIGIN}/llms-full.txt")
+        assert !index.contains("{{")
+        let full = site.llms_full(home, guide)
+        assert full.contains("Source: ${site.ORIGIN}/")
+        assert full.contains("Source: ${site.ORIGIN}/guide/")
+        assert !full.contains("title: \"blood-rpc: typed")
+        let headers = site.headers()
+        assert headers.contains("/index.md\n  Content-Type: text/markdown; charset=utf-8")
+        assert headers.contains("Link: <${site.ORIGIN}/index.md>; rel=\"alternate\"; type=\"text/markdown\"")
+        assert headers.contains("X-Robots-Tag: noindex")
+        assert site.page_markdown("/") == .Some("index.md")
+        assert site.page_markdown("/guide/") == .Some("guide/index.md")
+        assert site.page_markdown("/guide") == .Some("guide/index.md")
+        assert site.page_markdown("/nope") == .None
+        assert site.canonical_for_markdown("/index.md") == .Some("${site.ORIGIN}/")
+        assert site.canonical_for_markdown("/guide.md") == .Some("${site.ORIGIN}/guide/")
+    }
 }

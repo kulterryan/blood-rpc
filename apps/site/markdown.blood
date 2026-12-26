@@ -1,0 +1,139 @@
+/// Markdown twins of the site, discovery files for agents, and `Accept` negotiation.
+namespace site
+
+/// Whether an `Accept` header ranks `text/markdown` above `text/html`.
+pub fn prefers_markdown(accept: str) -> bool {
+    let md = quality_for(accept, "text/markdown")
+    md > 0.0 && md > quality_for(accept, "text/html")
+}
+
+/// The Markdown home page, filled from `templates/home.md`.
+pub fn home_document(template: str, readme: str, results: str) -> str fails { Broken } {
+    let holes: Vec<(str, str)> = [
+        ("origin", ORIGIN),
+        ("program", fence("blood", sample(readme, "namespace hello")?)),
+        ("curl", fence("sh", sample(readme, "curl --json")?)),
+        ("greet_server", fence("blood", "r.on(GREET) { who =>\n    \"hi $${who.name}\"\n}?")),
+        ("greet_client", fence("blood", "api.call(GREET, Hello {\n    name: \"ada\"\n})?")),
+        ("rule", fence("blood", sample_line(readme, "type Title")?)),
+        ("benchmarks", markdown_table(results)?),
+    ]
+    fill(template, holes)?
+}
+
+/// The Markdown guide, filled from `templates/guide.md` and the README.
+pub fn guide_document(template: str, readme: str) -> str fails { Broken } {
+    fill(template, [
+        ("origin", ORIGIN),
+        ("article", guide_markdown(readme)?),
+    ])?
+}
+
+/// `llms.txt`, filled from `templates/llms.txt`.
+pub fn llms_document(template: str) -> str fails { Broken } {
+    fill(template, [("origin", ORIGIN)])?
+}
+
+/// `llms-full.txt`: both Markdown pages in one file, without frontmatter.
+pub fn llms_full(home: str, guide: str) -> str {
+    let out = "# blood-rpc — full site content\n\n> A small typed RPC framework for Blood: JSON-RPC 2.0 over HTTP, typed SSE streams, one type shared by server and client, no code generation.\n\n"
+    out.push("## Home\n\nSource: ${ORIGIN}/\n\n")
+    out.push(strip_frontmatter(home))
+    out.push("\n\n---\n\n## Guide\n\nSource: ${ORIGIN}/guide/\n\n")
+    out.push(strip_frontmatter(guide))
+    out.push("\n")
+    out
+}
+
+/// Headers and Markdown twins for Cloudflare static assets (`_headers`).
+pub fn headers() -> str {
+    let out = "# Markdown twins and agent discovery for Cloudflare static assets.\n"
+    out.push(markdown_headers("/index.md", "${ORIGIN}/"))
+    out.push(markdown_headers("/guide/index.md", "${ORIGIN}/guide/"))
+    out.push(markdown_headers("/guide.md", "${ORIGIN}/guide/"))
+    out.push("/llms.txt\n  Content-Type: text/plain; charset=utf-8\n  Vary: Accept\n\n")
+    out.push("/llms-full.txt\n  Content-Type: text/plain; charset=utf-8\n  Vary: Accept\n\n")
+    out.push(html_headers("/", "${ORIGIN}/index.md"))
+    out.push(html_headers("/index.html", "${ORIGIN}/index.md"))
+    out.push(html_headers("/guide/", "${ORIGIN}/guide/index.md"))
+    out.push(html_headers("/guide/index.html", "${ORIGIN}/guide/index.md"))
+    out
+}
+
+/// Whether `markdown_path` is the Markdown twin (`index.md` or `guide/index.md`).
+pub fn page_markdown(path: str) -> Option<str> {
+    match path {
+        "/" => .Some("index.md"),
+        "/index.html" => .Some("index.md"),
+        "/guide" => .Some("guide/index.md"),
+        "/guide/" => .Some("guide/index.md"),
+        "/guide/index.html" => .Some("guide/index.md"),
+        _ => .None,
+    }
+}
+
+/// The HTML page a Markdown file mirrors, for its `Link: rel="canonical"` header.
+pub fn canonical_for_markdown(path: str) -> Option<str> {
+    match path {
+        "/index.md" => .Some("${ORIGIN}/"),
+        "/guide/index.md" | "/guide.md" => .Some("${ORIGIN}/guide/"),
+        _ => .None,
+    }
+}
+
+priv fn fence(lang: str, code: str) -> str {
+    "```$lang\n$code\n```\n"
+}
+
+priv fn strip_frontmatter(doc: str) -> str {
+    if doc.starts_with("---\n") {
+        let end = doc.find("\n---\n") ?? return doc.clone()
+        doc[end + 5..].trim().clone()
+    } else {
+        doc.clone()
+    }
+}
+
+priv fn markdown_headers(path: str, canonical: str) -> str {
+    "$path\n  Content-Type: text/markdown; charset=utf-8\n  Vary: Accept\n  Link: <$canonical>; rel=\"canonical\"\n  X-Robots-Tag: noindex\n\n"
+}
+
+priv fn html_headers(path: str, markdown_url: str) -> str {
+    "$path\n  Vary: Accept\n  Link: <$markdown_url>; rel=\"alternate\"; type=\"text/markdown\"\n  Link: <${ORIGIN}/llms.txt>; rel=\"describedby\"; type=\"text/plain\"\n\n"
+}
+
+/// Quality of the most specific matching media range in `accept` for `wanted`.
+priv fn quality_for(accept: str, wanted: str) -> f64 {
+    let slash = wanted.find("/") ?? return 0.0
+    let main = wanted[..slash].clone()
+    let best_spec: i64 = -1
+    let best_q: f64 = 0.0
+    for part in accept.split(",") {
+        let fields = part.split(";")
+        if fields.len() == 0 { continue }
+        let range = std.text.lower(std.text.trim(fields[0]))
+        let spec: i64 = if range == wanted {
+            2
+        } else if range == "${main}/*" {
+            1
+        } else if range == "*/*" {
+            0
+        } else {
+            -1
+        }
+        if spec < 0 || spec <= best_spec { continue }
+        let q = 1.0
+        for i in 1..fields.len() {
+            let param = std.text.trim(fields[i])
+            if param.starts_with("q=") {
+                let raw = std.text.trim(param[2..])
+                q = try { std.num.parse_f64(raw)? } catch {
+                    std.Malformed { .. } => 0.0
+                }
+            }
+        }
+        best_spec = spec
+        best_q = q
+    }
+    best_q
+}

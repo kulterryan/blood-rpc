@@ -9,6 +9,8 @@
     <meta name="color-scheme" content="dark">
     <meta name="theme-color" content="#0a0204">
     <link rel="canonical" href="https://blood-rpc-web.workers.dev/guide/">
+    <link rel="alternate" type="text/markdown" href="https://blood-rpc-web.workers.dev/guide/index.md" title="Markdown">
+    <link rel="describedby" type="text/plain" href="https://blood-rpc-web.workers.dev/llms.txt" title="llms.txt">
     <meta property="og:site_name" content="blood-rpc">
     <meta property="og:locale" content="en_US">
     <meta property="og:title" content="blood-rpc Guide: Install, Procedures, Handlers and Streaming">
@@ -207,9 +209,9 @@ blood run todo.main          <span class="comment"># the server</span>
 blood run todo.client.main   <span class="comment"># in another terminal</span>
 blood run site.preview.main  <span class="comment"># this project's website, at http://127.0.0.1:4321</span>
 </code></pre></div>
-<p>The repo pins its Blood version in <code>workspace.blood</code>, and <code>blood</code> downloads that version if you don&#39;t have it. No Blood yet? Run <code>sh install.sh</code> in the clone. Want to help? Read <a href="CONTRIBUTING.md">CONTRIBUTING.md</a>.</p>
+<p>The repo pins its Blood version in <code>workspace.blood</code>, and <code>blood</code> downloads that version if you don&#39;t have it. No Blood yet? Run <code>sh install.sh</code> in the clone. Want to help? Read <a href="https://github.com/kulterryan/blood-rpc/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a>.</p>
 <h2 id="benchmarks">⚖️ Benchmarks</h2>
-<p><a href="blood-bench"><code>blood-bench</code></a> compares blood-rpc with the frameworks Hyper benchmarks — Bun.serve, ElysiaJS (1.4 and 2.0 RC), HonoJS, h3, Hyper, Fastify, Koa, Express, Nest, Laravel, Gin and Echo — on the same realistic todo CRUD + SSE streaming RPC API (list, get, add, finish, and watch streaming, with validation and bounded in-memory state): throughput, p50/p95/p99 latency, startup time and peak RSS, measured with <code>oha</code>. See <a href="blood-bench/README.md"><code>blood-bench/README.md</code></a> for the current results, what is being tested, and how to reproduce them:</p>
+<p><a href="https://github.com/kulterryan/blood-rpc/tree/main/blood-bench"><code>blood-bench</code></a> compares blood-rpc with the frameworks Hyper benchmarks — Bun.serve, ElysiaJS (1.4 and 2.0 RC), HonoJS, h3, Hyper, Fastify, Koa, Express, Nest, Laravel, Gin and Echo — on the same realistic todo CRUD + SSE streaming RPC API (list, get, add, finish, and watch streaming, with validation and bounded in-memory state): throughput, p50/p95/p99 latency, startup time and peak RSS, measured with <code>oha</code>. See <a href="https://github.com/kulterryan/blood-rpc/blob/main/blood-bench/README.md"><code>blood-bench/README.md</code></a> for the current results, what is being tested, and how to reproduce them:</p>
 <div class="code"><pre tabindex="0"><code>cd blood-bench &amp;&amp; bun install &amp;&amp; bun run bench
 </code></pre></div>
 <h2 id="procedures">🧬 Procedures</h2>

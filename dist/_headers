@@ -1,0 +1,47 @@
+# Markdown twins and agent discovery for Cloudflare static assets.
+/index.md
+  Content-Type: text/markdown; charset=utf-8
+  Vary: Accept
+  Link: <https://blood-rpc-web.workers.dev/>; rel="canonical"
+  X-Robots-Tag: noindex
+
+/guide/index.md
+  Content-Type: text/markdown; charset=utf-8
+  Vary: Accept
+  Link: <https://blood-rpc-web.workers.dev/guide/>; rel="canonical"
+  X-Robots-Tag: noindex
+
+/guide.md
+  Content-Type: text/markdown; charset=utf-8
+  Vary: Accept
+  Link: <https://blood-rpc-web.workers.dev/guide/>; rel="canonical"
+  X-Robots-Tag: noindex
+
+/llms.txt
+  Content-Type: text/plain; charset=utf-8
+  Vary: Accept
+
+/llms-full.txt
+  Content-Type: text/plain; charset=utf-8
+  Vary: Accept
+
+/
+  Vary: Accept
+  Link: <https://blood-rpc-web.workers.dev/index.md>; rel="alternate"; type="text/markdown"
+  Link: <https://blood-rpc-web.workers.dev/llms.txt>; rel="describedby"; type="text/plain"
+
+/index.html
+  Vary: Accept
+  Link: <https://blood-rpc-web.workers.dev/index.md>; rel="alternate"; type="text/markdown"
+  Link: <https://blood-rpc-web.workers.dev/llms.txt>; rel="describedby"; type="text/plain"
+
+/guide/
+  Vary: Accept
+  Link: <https://blood-rpc-web.workers.dev/guide/index.md>; rel="alternate"; type="text/markdown"
+  Link: <https://blood-rpc-web.workers.dev/llms.txt>; rel="describedby"; type="text/plain"
+
+/guide/index.html
+  Vary: Accept
+  Link: <https://blood-rpc-web.workers.dev/guide/index.md>; rel="alternate"; type="text/markdown"
+  Link: <https://blood-rpc-web.workers.dev/llms.txt>; rel="describedby"; type="text/plain"
+

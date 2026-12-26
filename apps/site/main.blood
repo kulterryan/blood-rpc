@@ -13,9 +13,17 @@ pub fn build() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.
     let readme = std.sys.Fs.read_text("README.md")?
     let results = std.sys.Fs.read_text("blood-bench/results/latest.json")?
     let layout = template("layout")?
+    let home_md = home_document(std.sys.Fs.read_text("$HERE/templates/home.md")?, readme, results)?
+    let guide_md = guide_document(std.sys.Fs.read_text("$HERE/templates/guide.md")?, readme)?
     std.sys.Fs.make_dir_all("$OUT/guide")?
     std.sys.write_text("$OUT/index.html", home(layout, template("home")?, readme, results)?)?
     std.sys.write_text("$OUT/guide/index.html", guide(layout, template("guide")?, readme)?)?
+    std.sys.write_text("$OUT/index.md", home_md)?
+    std.sys.write_text("$OUT/guide/index.md", guide_md)?
+    std.sys.write_text("$OUT/guide.md", guide_md)?
+    std.sys.write_text("$OUT/llms.txt", llms_document(std.sys.Fs.read_text("$HERE/templates/llms.txt")?)?)?
+    std.sys.write_text("$OUT/llms-full.txt", llms_full(home_md, guide_md))?
+    std.sys.write_text("$OUT/_headers", headers())?
     std.sys.write_text("$OUT/robots.txt", robots())?
     std.sys.write_text("$OUT/sitemap.xml", sitemap())?
     copy_dir("$HERE/public", OUT)?
