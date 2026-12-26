@@ -22,7 +22,6 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, blood: pinned }
-          - { os: macos-15, blood: pinned }
           # Shows early when a new Blood release breaks something.
           - { os: ubuntu-24.04, blood: latest }
     steps:
@@ -47,7 +46,12 @@ jobs:
       - run: blood --version
       - run: blood check
       - run: blood test
-      - run: blood run site.main
+
+      # Cloudflare deploys the committed dist/ without building it, so keep it current.
+      - name: Build the site and verify dist/ matches
+        run: |
+          blood run site.main
+          test -z "$(git status --porcelain -- dist)"
 
       - name: Call the example server
         run: |

@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>blood-rpc: typed JSON-RPC 2.0 and SSE for Blood</title>
+    <meta name="description" content="A small typed RPC framework for Blood: JSON-RPC 2.0 over HTTP, typed SSE streams, one type shared by server and client, no code generation.">
+    <meta property="og:title" content="blood-rpc: typed JSON-RPC 2.0 and SSE for Blood">
+    <meta property="og:description" content="A small typed RPC framework for Blood: JSON-RPC 2.0 over HTTP, typed SSE streams, one type shared by server and client, no code generation.">
+    <meta property="og:type" content="website">
+    <meta name="theme-color" content="#0a0204">
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+    <link rel="preload" href="./fonts/go-mono-bold.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="./site.css">
+    <script src="./copy.js" defer></script>
+    <script src="./tabs.js" defer></script>
+  </head>
+  <body class="home">
+    <a class="skip" href="#main">Skip to content</a>
+    <p class="notice">
+      <span class="wrap"><strong>Early pre-alpha.</strong> So is Blood itself. Don't use it in production, or you'll be the one bleeding.</span>
+    </p>
+    <header class="top">
+      <div class="wrap">
+        <a class="brand" href="./">
+          <svg viewBox="0 0 20 27" width="15" height="20" aria-hidden="true"><path d="M10 0c3.500 6.500 10 12 10 17a10 10 0 0 1-20 0C0 12 6.500 6.500 10 0Z" fill="currentColor"/></svg>
+          blood-rpc
+        </a>
+        <nav aria-label="Main">
+          <a href="./#benchmarks">Benchmarks</a>
+          <a href="./guide/">Guide</a>
+          <a class="wide" href="https://github.com/kulterryan/blood-rpc/tree/main/examples/todo">Example</a>
+          <a href="https://github.com/kulterryan/blood-rpc">GitHub</a>
+        </nav>
+      </div>
+    </header>
+    <main id="main">
+<svg class="sprite" aria-hidden="true" width="0" height="0" focusable="false">
+  <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 2.5c3.2 5 7.5 9 7.5 13a7.5 7.5 0 0 1-15 0c0-4 4.3-8 7.5-13Z" fill="currentColor"/></symbol>
+  <symbol id="i-elysia" viewBox="0 0 24 24"><path d="M10.4 5.4a1.9 1.9 0 0 1 3.2 0l5.9 9.8c.8 1.4-.2 3.2-1.8 3.2H6.3c-1.6 0-2.6-1.8-1.8-3.2l5.9-9.8Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12.6 2.6c.7 3.6 5.4 6 5.4 11a6 6 0 0 1-12 0c0-2.5 1.1-4.4 2.4-6 .2 1.6.8 2.7 1.9 3.3.1-3.2.9-5.8 2.3-8.3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 2.8 4 7.2v9.6l8 4.4 8-4.4V7.2l-8-4.4Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M4 7.2 12 11.6l8-4.4M12 11.6v9.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="m15.3 15.3 5.2 5.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="m7.4 12.2 3.1 3.1 6.1-6.5" fill="none" stroke="#120406" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13.6 2 5 13.2h5.4L9.6 22 19 10.4h-5.6L13.6 2Z" fill="currentColor"/></symbol>
+  <symbol id="i-chip" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="10" y="10" width="4" height="4" fill="currentColor"/><path d="M9.5 3v4M14.5 3v4M9.5 17v4M14.5 17v4M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 2.8h8l4 4v14.4H6V2.8Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M14 2.8v4h4M9 12h6M9 15.5h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<section class="hero">
+  <svg class="ribbons" viewBox="0 0 1440 300" preserveAspectRatio="xMidYMax slice" aria-hidden="true" focusable="false">
+    <defs>
+      <linearGradient id="ribbonA" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#ff3b47" stop-opacity="0"/>
+        <stop offset="0.22" stop-color="#ff3b47" stop-opacity="0.85"/>
+        <stop offset="0.55" stop-color="#ff6b74" stop-opacity="0.95"/>
+        <stop offset="0.82" stop-color="#ff3b47" stop-opacity="0.5"/>
+        <stop offset="1" stop-color="#ff3b47" stop-opacity="0"/>
+      </linearGradient>
+      <linearGradient id="ribbonB" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#ff3b47" stop-opacity="0.5"/>
+        <stop offset="0.3" stop-color="#ff3b47" stop-opacity="0.2"/>
+        <stop offset="0.62" stop-color="#ff5a64" stop-opacity="0.75"/>
+        <stop offset="1" stop-color="#ff3b47" stop-opacity="0"/>
+      </linearGradient>
+      <radialGradient id="nodeGlow">
+        <stop offset="0" stop-color="#fff0ee" stop-opacity="1"/>
+        <stop offset="0.25" stop-color="#ff7a83" stop-opacity="0.9"/>
+        <stop offset="1" stop-color="#ff3b47" stop-opacity="0"/>
+      </radialGradient>
+      <filter id="ribbonGlow" x="-10%" y="-60%" width="120%" height="220%">
+        <feGaussianBlur stdDeviation="4"/>
+      </filter>
+    </defs>
+    <g class="ribbon-drift">
+      <g fill="none" stroke-linecap="round">
+        <path d="M-20 158C150 68 300 226 480 170S820 96 1040 188s300 44 420-38" stroke="url(#ribbonA)" stroke-width="5" opacity="0.55" filter="url(#ribbonGlow)"/>
+        <path d="M-20 158C150 68 300 226 480 170S820 96 1040 188s300 44 420-38" stroke="url(#ribbonA)" stroke-width="2.2"/>
+        <path d="M-20 222C170 140 340 274 560 214S900 138 1140 222s260 34 320 6" stroke="url(#ribbonB)" stroke-width="4" opacity="0.5" filter="url(#ribbonGlow)"/>
+        <path d="M-20 222C170 140 340 274 560 214S900 138 1140 222s260 34 320 6" stroke="url(#ribbonB)" stroke-width="2"/>
+      </g>
+      <g>
+        <circle cx="198" cy="144.1" r="11" fill="url(#nodeGlow)"/><circle cx="198" cy="144.1" r="2.4" fill="#ffe3e0"/>
+        <circle cx="534" cy="154.3" r="9" fill="url(#nodeGlow)"/><circle cx="534" cy="154.3" r="2" fill="#ffe3e0"/>
+        <circle cx="1082" cy="204.5" r="10" fill="url(#nodeGlow)"/><circle cx="1082" cy="204.5" r="2.2" fill="#ffe3e0"/>
+      </g>
+    </g>
+    <g class="ribbon-drift reverse">
+      <g fill="none" stroke-linecap="round">
+        <path d="M-20 96C140 36 330 178 540 118S880 42 1100 130s250 52 360 4" stroke="url(#ribbonB)" stroke-width="4" opacity="0.45" filter="url(#ribbonGlow)"/>
+        <path d="M-20 96C140 36 330 178 540 118S880 42 1100 130s250 52 360 4" stroke="url(#ribbonB)" stroke-width="1.2"/>
+      </g>
+      <g>
+        <circle cx="352" cy="127.8" r="9" fill="url(#nodeGlow)"/><circle cx="352" cy="127.8" r="2" fill="#ffe3e0"/>
+        <circle cx="906" cy="74.8" r="10" fill="url(#nodeGlow)"/><circle cx="906" cy="74.8" r="2.2" fill="#ffe3e0"/>
+      </g>
+    </g>
+  </svg>
+  <div class="wrap">
+    <div class="pitch">
+      <h1>blood-rpc</h1>
+      <p class="pill"><svg class="icon" aria-hidden="true"><use href="#i-drop"/></svg>Typed JSON-RPC 2.0 + SSE for Blood</p>
+      <p class="lede">A small RPC framework for <a href="https://blood-lang.org">Blood</a>. One type. Server and client. Same bloodline. Speaks JSON-RPC 2.0 with typed SSE streams, benchmarked head to head against 13 other frameworks.</p>
+      <div class="actions">
+        <a class="button" href="guide/#install">Install v0.2.0</a>
+        <a class="button quiet" href="https://github.com/kulterryan/blood-rpc">View on GitHub</a>
+      </div>
+    </div>
+    <div class="bench-panel">
+      <table class="bench-table">
+        <caption class="vh">Create a todo: todos.add JSON-RPC throughput, latency and peak memory for blood-rpc, Elysia and Hono</caption>
+        <thead>
+          <tr>
+            <th scope="col" class="method"><svg class="icon" aria-hidden="true"><use href="#i-cube"/></svg>todos.add</th>
+            <th scope="col" class="rps">Req/s <span aria-hidden="true">↑</span></th>
+            <th scope="col">p50</th>
+            <th scope="col">p95</th>
+            <th scope="col">p99</th>
+            <th scope="col">p99.9</th>
+            <th scope="col">Peak RSS</th>
+          </tr>
+        </thead>
+        <tbody><tr class="self"><th scope="row"><svg class="icon" aria-hidden="true"><use href="#i-drop"/></svg>blood-rpc</th><td class="rps">222,731</td><td>0.246 ms</td><td>0.504 ms</td><td>0.632 ms</td><td>0.760 ms</td><td class="rss">2.5 MB</td></tr>
+<tr><th scope="row"><svg class="icon" aria-hidden="true"><use href="#i-elysia"/></svg>Elysia</th><td class="rps">126,124</td><td>0.515 ms</td><td>0.759 ms</td><td>1.071 ms</td><td>1.372 ms</td><td class="rss">101.9 MB</td></tr>
+<tr><th scope="row"><svg class="icon" aria-hidden="true"><use href="#i-flame"/></svg>Hono</th><td class="rps">120,802</td><td>0.531 ms</td><td>0.776 ms</td><td>1.092 ms</td><td>1.331 ms</td><td class="rss">51.8 MB</td></tr></tbody>
+      </table>
+      <hr class="bench-rule">
+      <table class="bench-table">
+        <caption class="vh">Read one todo: todos.get JSON-RPC throughput, latency and peak memory for blood-rpc, Elysia and Hono</caption>
+        <thead>
+          <tr>
+            <th scope="col" class="method"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>todos.get</th>
+            <th scope="col" class="rps">Req/s <span aria-hidden="true">↑</span></th>
+            <th scope="col">p50</th>
+            <th scope="col">p95</th>
+            <th scope="col">p99</th>
+            <th scope="col">p99.9</th>
+            <th scope="col">Peak RSS</th>
+          </tr>
+        </thead>
+        <tbody><tr class="self"><th scope="row"><svg class="icon" aria-hidden="true"><use href="#i-drop"/></svg>blood-rpc</th><td class="rps">227,519</td><td>0.247 ms</td><td>0.486 ms</td><td>0.615 ms</td><td>0.754 ms</td><td class="rss">2.5 MB</td></tr>
+<tr><th scope="row"><svg class="icon" aria-hidden="true"><use href="#i-elysia"/></svg>Elysia</th><td class="rps">138,940</td><td>0.480 ms</td><td>0.680 ms</td><td>0.998 ms</td><td>1.246 ms</td><td class="rss">101.9 MB</td></tr>
+<tr><th scope="row"><svg class="icon" aria-hidden="true"><use href="#i-flame"/></svg>Hono</th><td class="rps">145,360</td><td>0.468 ms</td><td>0.624 ms</td><td>0.965 ms</td><td>1.082 ms</td><td class="rss">51.8 MB</td></tr></tbody>
+      </table>
+      <div class="bench-foot">
+        <div class="stat">
+          <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
+          <div><b>100%</b><span>Success rate</span></div>
+        </div>
+        <div class="stat">
+          <svg class="icon" aria-hidden="true"><use href="#i-bolt"/></svg>
+          <div><b>7.5 ms</b><span>Startup to first 200</span></div>
+        </div>
+        <div class="stat">
+          <svg class="icon" aria-hidden="true"><use href="#i-chip"/></svg>
+          <div><b>Apple M4 Pro</b><span>64 connections · Median of 3 runs</span></div>
+        </div>
+        <div class="stat">
+          <svg class="icon" aria-hidden="true"><use href="#i-doc"/></svg>
+          <div><b><a href="https://github.com/kulterryan/blood-rpc/blob/main/blood-bench/results/latest.md">Full results</a></b><span>in <code>results/latest.md</code></span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="benchmarks" id="benchmarks">
+  <div class="wrap">
+    <h2>Every framework, same endpoints</h2>
+    <p>Fourteen targets, one todo API over JSON-RPC 2.0 at <code>POST /rpc</code>, identical contracts checked before every run. Requests per second, higher is better. The load generator shares the machine, so read these as comparative, not as maximum capacity. <a href="https://github.com/kulterryan/blood-rpc/tree/main/blood-bench">How it's measured</a></p>
+    <div class="charts"><figure class="chart"><figcaption><b>todos.get</b> <span>Read one todo</span></figcaption><ol><li class="self" style="--share:100.0%"><span class="who">blood-rpc</span><span class="bar"></span><span class="rps">227,519</span></li><li style="--share:63.9%"><span class="who">Hono</span><span class="bar"></span><span class="rps">145,360</span></li><li style="--share:63.4%"><span class="who">Elysia 2 RC</span><span class="bar"></span><span class="rps">144,193</span></li><li style="--share:62.6%"><span class="who">Bun.serve</span><span class="bar"></span><span class="rps">142,378</span></li><li style="--share:61.1%"><span class="who">Elysia</span><span class="bar"></span><span class="rps">138,940</span></li><li style="--share:60.8%"><span class="who">h3</span><span class="bar"></span><span class="rps">138,316</span></li><li style="--share:58.2%"><span class="who">Hyper</span><span class="bar"></span><span class="rps">132,331</span></li><li style="--share:48.9%"><span class="who">Fastify</span><span class="bar"></span><span class="rps">111,277</span></li><li style="--share:46.6%"><span class="who">Echo</span><span class="bar"></span><span class="rps">106,132</span></li><li style="--share:46.3%"><span class="who">Gin</span><span class="bar"></span><span class="rps">105,250</span></li><li style="--share:34.9%"><span class="who">Express</span><span class="bar"></span><span class="rps">79,340</span></li><li style="--share:34.7%"><span class="who">Koa</span><span class="bar"></span><span class="rps">78,902</span></li><li style="--share:26.3%"><span class="who">Nest</span><span class="bar"></span><span class="rps">59,852</span></li><li style="--share:1.3%"><span class="who">Laravel</span><span class="bar"></span><span class="rps">3,019</span></li></ol></figure>
+<figure class="chart"><figcaption><b>todos.add</b> <span>Create a todo</span></figcaption><ol><li class="self" style="--share:100.0%"><span class="who">blood-rpc</span><span class="bar"></span><span class="rps">222,731</span></li><li style="--share:59.6%"><span class="who">Bun.serve</span><span class="bar"></span><span class="rps">132,698</span></li><li style="--share:59.0%"><span class="who">Elysia 2 RC</span><span class="bar"></span><span class="rps">131,384</span></li><li style="--share:56.6%"><span class="who">Elysia</span><span class="bar"></span><span class="rps">126,124</span></li><li style="--share:55.1%"><span class="who">h3</span><span class="bar"></span><span class="rps">122,705</span></li><li style="--share:54.2%"><span class="who">Hono</span><span class="bar"></span><span class="rps">120,802</span></li><li style="--share:51.2%"><span class="who">Hyper</span><span class="bar"></span><span class="rps">114,008</span></li><li style="--share:46.9%"><span class="who">Echo</span><span class="bar"></span><span class="rps">104,544</span></li><li style="--share:44.6%"><span class="who">Gin</span><span class="bar"></span><span class="rps">99,227</span></li><li style="--share:42.7%"><span class="who">Fastify</span><span class="bar"></span><span class="rps">95,170</span></li><li style="--share:31.6%"><span class="who">Express</span><span class="bar"></span><span class="rps">70,480</span></li><li style="--share:30.1%"><span class="who">Koa</span><span class="bar"></span><span class="rps">67,140</span></li><li style="--share:25.0%"><span class="who">Nest</span><span class="bar"></span><span class="rps">55,777</span></li><li style="--share:1.4%"><span class="who">Laravel</span><span class="bar"></span><span class="rps">3,108</span></li></ol></figure>
+<figure class="chart"><figcaption><b>todos.finish</b> <span>Mark a todo done</span></figcaption><ol><li class="self" style="--share:100.0%"><span class="who">blood-rpc</span><span class="bar"></span><span class="rps">227,043</span></li><li style="--share:57.8%"><span class="who">Bun.serve</span><span class="bar"></span><span class="rps">131,178</span></li><li style="--share:57.3%"><span class="who">Elysia 2 RC</span><span class="bar"></span><span class="rps">130,105</span></li><li style="--share:53.3%"><span class="who">Hono</span><span class="bar"></span><span class="rps">121,075</span></li><li style="--share:52.9%"><span class="who">h3</span><span class="bar"></span><span class="rps">120,175</span></li><li style="--share:51.3%"><span class="who">Hyper</span><span class="bar"></span><span class="rps">116,394</span></li><li style="--share:45.7%"><span class="who">Echo</span><span class="bar"></span><span class="rps">103,787</span></li><li style="--share:44.4%"><span class="who">Elysia</span><span class="bar"></span><span class="rps">100,694</span></li><li style="--share:44.3%"><span class="who">Gin</span><span class="bar"></span><span class="rps">100,487</span></li><li style="--share:42.1%"><span class="who">Fastify</span><span class="bar"></span><span class="rps">95,541</span></li><li style="--share:31.1%"><span class="who">Express</span><span class="bar"></span><span class="rps">70,537</span></li><li style="--share:29.6%"><span class="who">Koa</span><span class="bar"></span><span class="rps">67,253</span></li><li style="--share:24.4%"><span class="who">Nest</span><span class="bar"></span><span class="rps">55,399</span></li><li style="--share:1.3%"><span class="who">Laravel</span><span class="bar"></span><span class="rps">3,035</span></li></ol></figure>
+<figure class="chart"><figcaption><b>todos.list</b> <span>List 100 todos as JSON</span></figcaption><ol><li class="self" style="--share:100.0%"><span class="who">blood-rpc</span><span class="bar"></span><span class="rps">112,731</span></li><li style="--share:94.6%"><span class="who">Elysia 2 RC</span><span class="bar"></span><span class="rps">106,665</span></li><li style="--share:94.0%"><span class="who">Bun.serve</span><span class="bar"></span><span class="rps">105,964</span></li><li style="--share:90.9%"><span class="who">Elysia</span><span class="bar"></span><span class="rps">102,511</span></li><li style="--share:89.8%"><span class="who">Hono</span><span class="bar"></span><span class="rps">101,248</span></li><li style="--share:88.4%"><span class="who">h3</span><span class="bar"></span><span class="rps">99,641</span></li><li style="--share:87.6%"><span class="who">Hyper</span><span class="bar"></span><span class="rps">98,799</span></li><li style="--share:68.8%"><span class="who">Fastify</span><span class="bar"></span><span class="rps">77,609</span></li><li style="--share:52.3%"><span class="who">Echo</span><span class="bar"></span><span class="rps">58,906</span></li><li style="--share:51.7%"><span class="who">Koa</span><span class="bar"></span><span class="rps">58,288</span></li><li style="--share:49.7%"><span class="who">Express</span><span class="bar"></span><span class="rps">56,062</span></li><li style="--share:48.7%"><span class="who">Gin</span><span class="bar"></span><span class="rps">54,864</span></li><li style="--share:39.9%"><span class="who">Nest</span><span class="bar"></span><span class="rps">45,006</span></li><li style="--share:2.6%"><span class="who">Laravel</span><span class="bar"></span><span class="rps">2,881</span></li></ol></figure></div>
+  </div>
+</section>
+
+<section class="program">
+  <div class="wrap">
+    <div class="split">
+      <div>
+        <h2>First drop</h2>
+        <p>This is the whole server. <code>GREET</code> is a <code>const</code> that holds a name, an input type and an output type. The server answers it and the client calls it, so they can't disagree.</p>
+        <p>Nothing is generated. Change <code>Hello</code> and the Blood compiler shows you every handler and call that no longer fits.</p>
+        <figure class="code wraps"><figcaption>Call it from anywhere</figcaption><pre tabindex="0"><code>$ curl --json <span class="string">'{"jsonrpc":"2.0","method":"greet","params":{"name":"ada"},"id":1}'</span> http://<span class="number">127.0.0.1</span>:<span class="number">7373</span>/rpc
+{<span class="string">"jsonrpc"</span>:<span class="string">"2.0"</span>,<span class="string">"result"</span>:<span class="string">"hi ada"</span>,<span class="string">"id"</span>:<span class="number">1</span>}
+</code></pre></figure>
+      </div>
+      <figure class="code"><figcaption>main.blood</figcaption><pre tabindex="0"><code><span class="keyword">namespace</span> hello
+
+<span class="keyword">@derive</span>(std.<span class="type">Json</span>, rpc.<span class="type">Type</span>)
+<span class="keyword">struct</span> <span class="type">Hello</span> { name: <span class="type">str</span> }
+
+<span class="keyword">const</span> GREET: rpc.<span class="type">Proc</span>&lt;<span class="type">Hello</span>, <span class="type">str</span>&gt; = rpc.<span class="function">query</span>(<span class="string">"greet"</span>)
+
+<span class="keyword">layer</span> <span class="type">App</span>.<span class="type">Live</span>: rpc.<span class="type">App</span> {
+    <span class="keyword">fn</span> <span class="function">routes</span>(<span class="keyword">mut</span> r: rpc.<span class="type">Router</span>, req: http.<span class="type">Request</span>) <span class="keyword">fails</span> { rpc.<span class="type">Error</span> } {
+        r.<span class="function">on</span>(GREET) { who =&gt; <span class="string">"hi ${who.name}"</span> }?
+    }
+}
+
+<span class="keyword">pub</span> <span class="keyword">fn</span> <span class="function">main</span>() <span class="keyword">fails</span> { std.sys.<span class="type">IoError</span>, http.<span class="type">RouteConflict</span> } {
+    <span class="keyword">provide</span> { std.sys.<span class="type">Host</span>, <span class="type">App</span>.<span class="type">Live</span>, rpc.<span class="type">Http</span>, rpc.<span class="type">Observer</span>.<span class="type">Stderr</span> } { rpc.<span class="function">serve</span>(<span class="number">7373</span>)? }
+}
+</code></pre></figure>
+    </div>
+    <!-- One procedure, GREET, hangs off a single const and feeds both ends. -->
+    <div class="both-ends" role="group" aria-label="One procedure, greet, shared by the server and the client">
+      <h3>One const, both ends</h3>
+      <p><code>GREET</code> is the whole contract. The server answers it and the client calls it, in the same type.</p>
+      <div class="ends">
+        <figure class="code wraps"><figcaption>Server</figcaption><pre tabindex="0"><code>r.<span class="function">on</span>(GREET) { who =&gt;
+    <span class="string">"hi ${who.name}"</span>
+}?
+</code></pre></figure>
+        <figure class="code wraps"><figcaption>Client</figcaption><pre tabindex="0"><code>api.<span class="function">call</span>(GREET, <span class="type">Hello</span> {
+    name: <span class="string">"ada"</span>
+})?
+</code></pre></figure>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="screening">
+  <div class="wrap">
+    <div class="split intro">
+      <div>
+        <h2>Screened before transfusion</h2>
+        <p>The type system is the validator. Put the rule on the type, and bad input is turned away before your handler runs. Invalid input becomes JSON-RPC <code>-32602 Invalid params</code>, with the typed <code>rpc.Error</code> preserved in <code>error.data</code>.</p>
+      </div>
+      <figure class="code"><figcaption>The rule</figcaption><pre tabindex="0"><code><span class="keyword">type</span> <span class="type">Title</span> = <span class="type">str</span> <span class="keyword">where</span> <span class="keyword">self</span>.<span class="function">len</span>() &gt;= <span class="number">1</span> &amp;&amp; <span class="keyword">self</span>.<span class="function">len</span>() &lt;= <span class="number">100</span>
+</code></pre></figure>
+    </div>
+    <!-- Recorded from `blood run todo.main`. Record them again if rpc's messages change. -->
+    <div class="scroll" tabindex="0" role="region" aria-label="Screening results">
+      <table>
+        <caption>Four JSON-RPC requests sent to <code>todos.add</code> at <code>POST /rpc</code> in the todo example, and what it said</caption>
+        <thead><tr><th>Request</th><th>Result</th><th>Response</th></tr></thead>
+        <tbody>
+          <tr><td><code>{"jsonrpc":"2.0","method":"todos.add","params":{"title":"buy milk"},"id":1}</code></td><td><span class="result match">Result id 1</span></td><td><code>{"jsonrpc":"2.0","result":{"id":1,"title":"buy milk","done":false},"id":1}</code></td></tr>
+          <tr><td><code>{"jsonrpc":"2.0","method":"todos.add","params":{"title":""},"id":2}</code></td><td><span class="result reject">Error -32602</span></td><td><code>{"jsonrpc":"2.0","error":{"code":-32602,"message":"Invalid params","data":{"code":"invalid_input","message":"field `title`: expected Title, found Str at byte 9"}},"id":2}</code></td></tr>
+          <tr><td><code>{"jsonrpc":"2.0","method":"todos.add","params":{"title":42},"id":3}</code></td><td><span class="result reject">Error -32602</span></td><td><code>{"jsonrpc":"2.0","error":{"code":-32602,"message":"Invalid params","data":{"code":"invalid_input","message":"field `title`: expected str, found Number at byte 9"}},"id":3}</code></td></tr>
+          <tr><td><code>{"jsonrpc":"2.0","method":"todos.add","params":{},"id":4}</code></td><td><span class="result reject">Error -32602</span></td><td><code>{"jsonrpc":"2.0","error":{"code":-32602,"message":"Invalid params","data":{"code":"invalid_input","message":"field `title`: expected Title, found Missing at byte 0"}},"id":4}</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="wrap split lab">
+  <div>
+    <h2>Lab tests need no socket</h2>
+    <p>Provide <code>rpc.Call.Loopback</code> and the same client runs against your app in memory. <code>rpc.Http</code> also wants an <code>rpc.Observer</code>; <code>Noop</code> keeps test logs quiet.</p>
+    <p>Failures keep their type too. What a handler raises with <code>fail rpc.not_found(..)</code> is the same <code>rpc.Error</code> the caller gets back, code and message included.</p>
+  </div>
+  <div class="stack">
+    <figure class="code wraps"><figcaption>The handler</figcaption><pre tabindex="0"><code>r.<span class="function">on</span>(GET) { input =&gt; <span class="type">Store</span>.<span class="function">find</span>(input.id) ?? <span class="keyword">fail</span> rpc.<span class="function">not_found</span>(<span class="string">"no todo ${input.id}"</span>) }?
+</code></pre></figure>
+    <figure class="code"><figcaption>The test</figcaption><pre tabindex="0"><code><span class="keyword">test</span> <span class="string">"a missing todo is a typed not_found"</span> {
+    <span class="keyword">provide</span> { <span class="type">Store</span>.<span class="type">Memory</span>, <span class="type">App</span>.<span class="type">Live</span>, rpc.<span class="type">Http</span>, rpc.<span class="type">Call</span>.<span class="type">Loopback</span>, rpc.<span class="type">Observer</span>.<span class="type">Noop</span> } {
+        <span class="keyword">let</span> r = <span class="keyword">try</span> rpc.<span class="type">Client</span>.<span class="function">new</span>(<span class="string">"http://local"</span>).<span class="function">call</span>(GET, <span class="type">ById</span> { id: <span class="number">9</span> })
+        <span class="keyword">assert</span> r.<span class="function">err</span>() == .<span class="type">Some</span>(rpc.<span class="function">not_found</span>(<span class="string">"no todo 9"</span>))
+    }
+}
+</code></pre></figure>
+  </div>
+</section>
+
+<section class="streaming">
+  <div class="wrap split">
+    <div>
+      <h2>One const, a stream of answers</h2>
+      <p>Some answers don't fit in one value. A <code>stream</code> procedure shares its <code>const</code> the same way: the server emits typed items with <code>out.send(..)</code>, and the client reads them as Server-Sent Events.</p>
+      <p><code>api.collect</code> waits for the whole stream; <code>api.stream</code> hands each item to a callback, and returning <code>false</code> stops early. The same <code>rpc.Error</code> travels in the JSON-RPC error's <code>data</code>, <code>out.fail(err)</code> ends a stream with a terminal <code>event: error</code>, and OpenAPI lists streams under <code>text/event-stream</code>. Handlers finish before the response opens, so streaming is buffered SSE for finite result sets: no live producers or subscriptions yet.</p>
+      <p><a href="https://github.com/kulterryan/blood-rpc/tree/main/blood-bench">blood-bench</a> includes a <code>todos.watch</code> streaming scenario: 100 todos over SSE across all 14 targets. The committed results cover the four CRUD scenarios.</p>
+      <figure class="code wraps"><figcaption>What goes over the wire</figcaption><pre tabindex="0"><code>$ curl -N --json <span class="string">'{"jsonrpc":"2.0","method":"ticks","params":{"count":3},"id":1}'</span> http://<span class="number">127.0.0.1</span>:<span class="number">7373</span>/rpc
+event: item
+data: {<span class="string">"n"</span>:<span class="number">0</span>}
+
+event: item
+data: {<span class="string">"n"</span>:<span class="number">1</span>}
+
+event: item
+data: {<span class="string">"n"</span>:<span class="number">2</span>}
+</code></pre></figure>
+    </div>
+    <div class="stack">
+      <figure class="code wraps"><figcaption>Server: r.stream</figcaption><pre tabindex="0"><code><span class="keyword">@derive</span>(std.<span class="type">Json</span>, rpc.<span class="type">Type</span>)
+<span class="keyword">struct</span> <span class="type">Count</span> { count: <span class="type">u64</span> }
+
+<span class="keyword">@derive</span>(std.<span class="type">Json</span>, rpc.<span class="type">Type</span>)
+<span class="keyword">struct</span> <span class="type">Tick</span> { n: <span class="type">u64</span> }
+
+<span class="keyword">const</span> TICKS: rpc.<span class="type">StreamProc</span>&lt;<span class="type">Count</span>, <span class="type">Tick</span>&gt; = rpc.<span class="function">stream</span>(<span class="string">"ticks"</span>, <span class="string">"Counts up."</span>)
+
+r.<span class="function">stream</span>(TICKS) { <span class="keyword">move</span> input, out =&gt;
+    <span class="keyword">for</span> i <span class="keyword">in</span> <span class="number">0</span>..input.count { out.<span class="function">send</span>(<span class="type">Tick</span> { n: i }) }
+}?
+</code></pre></figure>
+      <figure class="code wraps"><figcaption>Client: api.stream / api.collect</figcaption><pre tabindex="0"><code><span class="keyword">let</span> api = rpc.<span class="type">Client</span>.<span class="function">new</span>(<span class="string">"http://127.0.0.1:7373"</span>)
+
+<span class="keyword">let</span> ticks = api.<span class="function">collect</span>(TICKS, <span class="type">Count</span> { count: <span class="number">3</span> })?
+api.<span class="function">stream</span>(TICKS, <span class="type">Count</span> { count: <span class="number">100</span> }) { <span class="keyword">move</span> tick =&gt;
+    <span class="keyword">if</span> tick.n &gt;= <span class="number">3</span> { <span class="keyword">return</span> false }
+    std.sys.<span class="type">Stdio</span>.<span class="function">write_out</span>(<span class="string">"tick ${tick.n}\n"</span>) ?? ()
+    true
+}?
+</code></pre></figure>
+    </div>
+  </div>
+</section>
+
+<section class="wrap donor">
+  <h2>Universal donor</h2>
+  <p>Blood clients share the <code>const</code>. Everything else gets JSON-RPC 2.0 over HTTP, plus an OpenAPI 3.1 document for <code>/rpc</code> and the native path endpoints that the server writes itself.</p>
+  <dl class="routes">
+    <div><dt><b>POST</b> /rpc</dt><dd>Canonical JSON-RPC 2.0: one procedure, a batch, or a notification. Streams answer with Server-Sent Events.</dd></div>
+    <div><dt><b>POST</b> /rpc/{name}</dt><dd>Native convenience: the JSON body is the input.</dd></div>
+    <div><dt><b>GET</b> /rpc/{name}?input={json}</dt><dd>Native convenience: calls a query or stream. Mutations refuse <code>GET</code>.</dd></div>
+    <div><dt><b>GET</b> /openapi.json</dt><dd>OpenAPI 3.1 covering <code>/rpc</code> and the native path endpoints, ready for the OpenAPI tools of your language.</dd></div>
+  </dl>
+</section>
+
+<section class="consent">
+  <div class="wrap split">
+    <div>
+      <h2>Before you bleed</h2>
+      <p>Read the side effects first. This is v0.2.0 of a framework for a language that is itself early pre-alpha.</p>
+      <div class="actions">
+        <a class="button" href="guide/#install">Read the install steps</a>
+        <a class="button quiet" href="https://github.com/kulterryan/blood-rpc/tree/main/examples/todo">See the todo example</a>
+      </div>
+    </div>
+    <ul>
+      <li>You need Blood 0.0.23 or later.</li>
+      <li>A runtime trap in a handler, like an index out of bounds or integer overflow, stops the whole server and cannot be caught by <code>rpc</code>. Use forms that fail instead (<code>get_view</code>, <code>checked_add</code>); <code>rpc.Observer</code> sees typed failures, not traps.</li>
+      <li><code>rpc.Http</code> needs an <code>rpc.Observer</code>: use <code>rpc.Observer.Stderr</code>, <code>rpc.Observer.Noop</code>, or your own layer.</li>
+      <li>Streams are buffered server-to-client SSE; live producers and subscriptions are not there yet.</li>
+      <li>Blood asks you to approve what the package may touch. The guide has the exact grants.</li>
+    </ul>
+  </div>
+</section>
+
+    </main>
+    <footer>
+      <div class="wrap">
+        <p>🩸 Site and framework written in <a href="https://blood-lang.org">Blood</a>. Sweat and tears not included.</p>
+        <p><a href="https://github.com/kulterryan/blood-rpc/blob/main/LICENSE">MIT licensed</a> · <a href="https://github.com/kulterryan/blood-rpc/tree/v0.2.0">v0.2.0</a></p>
+      </div>
+    </footer>
+  </body>
+</html>

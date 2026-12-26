@@ -11,9 +11,10 @@ pub fn main() fails { std.sys.IoError, std.Malformed, Broken } {
 /// Writes the whole site into [[OUT]].
 pub fn build() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Broken } {
     let readme = std.sys.Fs.read_text("README.md")?
+    let results = std.sys.Fs.read_text("blood-bench/results/latest.json")?
     let layout = template("layout")?
     std.sys.Fs.make_dir_all("$OUT/guide")?
-    std.sys.write_text("$OUT/index.html", home(layout, template("home")?, readme)?)?
+    std.sys.write_text("$OUT/index.html", home(layout, template("home")?, readme, results)?)?
     std.sys.write_text("$OUT/guide/index.html", guide(layout, template("guide")?, readme)?)?
     copy_dir("$HERE/public", OUT)?
     std.sys.Stdio.eprintln("built $OUT/")

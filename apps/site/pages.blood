@@ -5,8 +5,8 @@ namespace site
 @derive(Eq, Show)
 pub struct Broken { pub why: str }
 
-pub fn home(layout: str, body: str, readme: str) -> str fails { Broken } {
-    let main = fill(body, [
+pub fn home(layout: str, body: str, readme: str, results: str) -> str fails { Broken } {
+    let holes: Vec<(str, str)> = [
         ("greet_server", highlight("r.on(GREET) { who =>\n    \"hi $${who.name}\"\n}?", "blood")),
         ("greet_client", highlight("api.call(GREET, Hello {\n    name: \"ada\"\n})?", "blood")),
         ("curl", highlight(sample(readme, "curl --json")?, "sh")),
@@ -17,11 +17,15 @@ pub fn home(layout: str, body: str, readme: str) -> str fails { Broken } {
         ("stream_server", highlight(sample(readme, "r.stream(TICKS)")?, "blood")),
         ("stream_client", highlight(sample(readme, "api.collect(TICKS")?, "blood")),
         ("stream_wire", highlight(sample(readme, "curl -N --json")?, "sh")),
-    ])?
+    ]
+    for value in site.values(results)? {
+        holes.push(value.clone())
+    }
+    let main = fill(body, holes)?
     fill(layout, [
         ("page", "home"),
-        ("title", "blood-rpc: typed RPC for Blood"),
-        ("description", "A small typed RPC framework for the Blood language. One type, server and client, no code generation."),
+        ("title", "blood-rpc: typed JSON-RPC 2.0 and SSE for Blood"),
+        ("description", "A small typed RPC framework for Blood: JSON-RPC 2.0 over HTTP, typed SSE streams, one type shared by server and client, no code generation."),
         ("root", "./"),
         ("guide_current", ""),
         ("main", main),
@@ -33,7 +37,7 @@ pub fn guide(layout: str, body: str, readme: str) -> str fails { Broken } {
     fill(layout, [
         ("page", "guide"),
         ("title", "blood-rpc guide"),
-        ("description", "Install blood-rpc and write your first typed procedures, handlers, clients and tests in Blood."),
+        ("description", "Install blood-rpc and write your first typed procedures, handlers, clients, streams and tests in Blood."),
         ("root", "../"),
         ("guide_current", " aria-current=\"page\""),
         ("main", fill(body, [("toc", toc), ("article", article)])?),

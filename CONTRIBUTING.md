@@ -24,7 +24,7 @@ If you already have a matching toolchain, `blood pkg fetch` is enough.
 | [`apps/site/`](apps/site) | The Blood-generated landing page and guide |
 | [`blood-bench/`](blood-bench) | The HTTP benchmark harness and framework servers |
 | [`workspace.blood`](workspace.blood) | Workspace members, capability grants and the pinned Blood version |
-| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | CI: check, test, build the site and exercise the todo server over a socket |
+| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | CI: check, test, keep the committed site current and exercise the todo server over a socket |
 
 ## 🛠️ Everyday commands
 
@@ -37,7 +37,7 @@ blood test                     # run every test
 blood run todo.main            # todo server on http://127.0.0.1:7373
 blood run todo.client.main     # todo client, in another terminal
 
-blood run site.main            # build the website into dist/
+blood run site.main            # rebuild the committed website in dist/
 blood run site.preview.main    # build and serve it on http://127.0.0.1:4321
 
 cd blood-bench && bun install && bun run bench   # benchmark suite, separate from CI
@@ -67,11 +67,13 @@ Streaming is Server-Sent Events (`text/event-stream`) with one `event: item` per
 
 [`README.md`](README.md) is the source of the guide and several code samples on the website. If you change a README sample that the landing page or guide uses, update the matching template or `apps/site/pages.blood` placeholder and run `blood test` (site tests fail when a required sample is missing).
 
-For user-facing changes, update the README and check that the site still builds:
+For user-facing changes, update the README, rebuild the site and commit `dist/` with the change:
 
 ```sh
 blood run site.main
 ```
+
+`dist/` is committed and deployed as-is, so Cloudflare needs no compiler or build step. CI builds the site and fails if `dist/` is out of date.
 
 Release versions appear in `rpc/package.blood`, the README install snippet and the site templates; keep them in sync when preparing a release.
 
@@ -80,7 +82,7 @@ Release versions appear in `rpc/package.blood`, the README install snippet and t
 1. Branch from `main` and keep each pull request focused.
 2. Include tests for new behavior and for any changed edge cases.
 3. Update docs and site copy when the public API or workflow changes.
-4. Run `blood check`, `blood test` and `blood run site.main` before pushing.
+4. Run `blood check`, `blood test` and `blood run site.main`, and commit `dist/` if it changed, before pushing.
 5. Describe what changed, why, and how you verified it. CI must pass before merge.
 
 For bugs, include the Blood version (`blood --version`), a minimal reproduction (a procedure, handler or failing test) and the expected vs actual result. Don't paste tokens or other secrets into issues.

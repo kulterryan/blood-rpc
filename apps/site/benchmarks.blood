@@ -1,0 +1,268 @@
+/// Benchmark numbers from `blood-bench/results/latest.json`, for the home page.
+namespace site
+
+/// The `{{bench_*}}` holes of the home page, filled from the results JSON.
+pub fn values(results: str) -> Vec<(str, str)> fails { Broken } {
+    let doc = parse(results)?
+    [
+        ("bench_add", rows(doc, "add")?),
+        ("bench_get", rows(doc, "get")?),
+        ("bench_success", success(doc)?),
+        ("bench_startup", startup(doc)?),
+        ("bench_cpu", cpu(doc)?),
+        ("bench_connections", setting(doc, "connections")?),
+        ("bench_runs", setting(doc, "runs")?),
+        ("bench_charts", charts(doc)?),
+    ]
+}
+
+/// `x` with `places` digits after the point.
+pub fn fixed(x: f64, places: u64) -> str { std.text.fmt_f64_fixed(x, places) }
+
+/// `x` rounded to a whole number, with `,` between thousands.
+pub fn commas(x: f64) -> str {
+    let digits = fixed(x, 0)
+    let out = ""
+    let start: u64 = if digits.starts_with("-") {
+        out.push("-")
+        1
+    } else {
+        0
+    }
+    for i in start..digits.len() {
+        if i > start && (digits.len() - i) % 3 == 0 { out.push(",") }
+        out.push(digits[i..i + 1].clone())
+    }
+    out
+}
+
+priv fn parse(results: str) -> std.json.Value fails { Broken } {
+    try { std.json.Value.parse(results)? } catch {
+        bad => fail Broken { why: "blood-bench results are not valid JSON: ${bad.format()}" }
+    }
+}
+
+priv fn field(v: std.json.Value, key: str, path: str) -> std.json.Value fails { Broken } {
+    match v.get_view(key) {
+        .Some(found) => found.to_owned(),
+        .None => fail Broken { why: "$path has no `$key`" },
+    }
+}
+
+priv fn text(v: std.json.Value, path: str) -> str fails { Broken } {
+    match v {
+        .Str { value } => value.clone(),
+        _ => fail Broken { why: "$path is not a string" },
+    }
+}
+
+priv fn number(v: std.json.Value, path: str) -> f64 fails { Broken } {
+    match v {
+        .Number { value } => std.num.parse_f64(value.text) ?? fail Broken { why: "$path is not a number" },
+        _ => fail Broken { why: "$path is not a number" },
+    }
+}
+
+priv fn strings(v: std.json.Value, path: str) -> Vec<str> fails { Broken } {
+    match v {
+        .List { items } => {
+            let out: Vec<str> = []
+            for i in 0..items.len() {
+                let item = items.get(i).clone()
+                match item {
+                    .Str { value } => out.push(value),
+                    _ => fail Broken { why: "$path is not a list of strings" },
+                }
+            }
+            out
+        }
+        _ => fail Broken { why: "$path is not a list of strings" },
+    }
+}
+
+priv fn setting(doc: std.json.Value, key: str) -> str fails { Broken } {
+    let settings = field(doc, "settings", "results")?
+    commas(number(field(settings, key, "results.settings")?, "results.settings.$key")?)
+}
+
+priv fn cpu(doc: std.json.Value) -> str fails { Broken } {
+    let meta = field(doc, "meta", "results")?
+    escape(text(field(meta, "cpu", "results.meta")?, "results.meta.cpu")?)
+}
+
+priv fn startup(doc: std.json.Value) -> str fails { Broken } {
+    let targets = field(doc, "targets", "results")?
+    let blood = field(targets, "blood", "results.targets")?
+    let ms = number(field(blood, "startupMs", "results.targets.blood")?, "results.targets.blood.startupMs")?
+    "${fixed(ms, 1)} ms"
+}
+
+priv fn success(doc: std.json.Value) -> str fails { Broken } {
+    let targets = field(doc, "targets", "results")?
+    let blood = field(targets, "blood", "results.targets")?
+    let scenarios = field(blood, "scenarios", "results.targets.blood")?
+    let lowest = 2.0
+    let found = false
+    match scenarios {
+        .Object { values, .. } => {
+            for i in 0..values.len() {
+                let s = values.get(i).clone()
+                let rate = number(field(s, "successRate", "results.targets.blood.scenarios")?, "results.targets.blood.scenarios.successRate")?
+                if !found || rate < lowest {
+                    lowest = rate
+                    found = true
+                }
+            }
+        }
+        _ => fail Broken { why: "results.targets.blood.scenarios is not an object" },
+    }
+    if !found { fail Broken { why: "results.targets.blood has no scenarios" } }
+    percent(lowest)
+}
+
+priv fn percent(ratio: f64) -> str {
+    let text = fixed(ratio * 100.0, 1)
+    let digits = if text.ends_with(".0") { text[..text.len() - 2].clone() } else { text }
+    "${digits}%"
+}
+
+priv fn rows(doc: std.json.Value, scenario: str) -> str fails { Broken } {
+    let parts: Vec<str> = []
+    for key in ["blood", "elysia", "hono"] {
+        parts.push(row(doc, key, scenario)?)
+    }
+    std.text.join(parts, "\n")
+}
+
+priv fn row(doc: std.json.Value, key: str, scenario: str) -> str fails { Broken } {
+    let targets = field(doc, "targets", "results")?
+    let target_path = "results.targets.$key"
+    let target = field(targets, key, "results.targets")?
+    let label = escape(text(field(target, "label", target_path)?, "$target_path.label")?)
+    let rss = number(field(target, "peakRssMb", target_path)?, "$target_path.peakRssMb")?
+    let scenarios = field(target, "scenarios", target_path)?
+    let scenario_path = "$target_path.scenarios.$scenario"
+    let s = field(scenarios, scenario, "$target_path.scenarios")?
+    let rps = number(field(s, "rps", scenario_path)?, "$scenario_path.rps")?
+    let latency = field(s, "latencyMs", scenario_path)?
+    let latency_path = "$scenario_path.latencyMs"
+    let p50 = number(field(latency, "p50", latency_path)?, "$latency_path.p50")?
+    let p95 = number(field(latency, "p95", latency_path)?, "$latency_path.p95")?
+    let p99 = number(field(latency, "p99", latency_path)?, "$latency_path.p99")?
+    let p999 = number(field(latency, "p999", latency_path)?, "$latency_path.p999")?
+    let class = if key == "blood" { " class=\"self\"" } else { "" }
+    let icon = icon(key)?
+    "<tr$class><th scope=\"row\"><svg class=\"icon\" aria-hidden=\"true\"><use href=\"#$icon\"/></svg>$label</th><td class=\"rps\">${commas(rps)}</td><td>${fixed(p50, 3)} ms</td><td>${fixed(p95, 3)} ms</td><td>${fixed(p99, 3)} ms</td><td>${fixed(p999, 3)} ms</td><td class=\"rss\">${fixed(rss, 1)} MB</td></tr>"
+}
+
+priv fn icon(key: str) -> str fails { Broken } {
+    match key {
+        "blood" => "i-drop",
+        "elysia" => "i-elysia",
+        "hono" => "i-flame",
+        _ => fail Broken { why: "no icon for benchmark target `$key`" },
+    }
+}
+
+priv fn charts(doc: std.json.Value) -> str fails { Broken } {
+    let parts: Vec<str> = []
+    parts.push(figure(doc, "get", "todos.get", "Read one todo")?)
+    parts.push(figure(doc, "add", "todos.add", "Create a todo")?)
+    parts.push(figure(doc, "update", "todos.finish", "Mark a todo done")?)
+    parts.push(figure(doc, "list", "todos.list", "List 100 todos as JSON")?)
+    if has_stream(doc)? {
+        parts.push(figure(doc, "stream", "todos.watch", "Stream 100 todos over SSE")?)
+    }
+    std.text.join(parts, "\n")
+}
+
+/// Whether the results include the optional `stream` scenario, in settings or any target.
+priv fn has_stream(doc: std.json.Value) -> bool fails { Broken } {
+    let settings = field(doc, "settings", "results")?
+    match settings.get_view("scenarios") {
+        .Some(listed) => if list_has(listed.to_owned(), "stream") { return true },
+        .None => (),
+    }
+    let targets = field(doc, "targets", "results")?
+    match targets {
+        .Object { values, .. } => {
+            for i in 0..values.len() {
+                let target = values.get(i).clone()
+                match target.get_view("scenarios") {
+                    .Some(scenarios) => if object_has_key(scenarios.to_owned(), "stream") { return true },
+                    .None => (),
+                }
+            }
+            false
+        }
+        _ => fail Broken { why: "results.targets is not an object" },
+    }
+}
+
+priv fn list_has(v: std.json.Value, wanted: str) -> bool {
+    match v {
+        .List { items } => {
+            for i in 0..items.len() {
+                let item = items.get(i).clone()
+                match item {
+                    .Str { value } => if value == wanted { return true },
+                    _ => (),
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+priv fn object_has_key(v: std.json.Value, wanted: str) -> bool {
+    match v {
+        .Object { keys, .. } => {
+            for i in 0..keys.len() {
+                if keys.get(i).clone() == wanted { return true }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+priv struct Ranked {
+    priv key: str,
+    priv label: str,
+    priv rps: f64,
+}
+
+priv fn figure(doc: std.json.Value, scenario: str, title: str, caption: str) -> str fails { Broken } {
+    let settings = field(doc, "settings", "results")?
+    let keys = strings(field(settings, "targets", "results.settings")?, "results.settings.targets")?
+    let targets = field(doc, "targets", "results")?
+    let entries: Vec<Ranked> = []
+    for key in keys {
+        let target_path = "results.targets.$key"
+        let target = field(targets, key, "results.targets")?
+        let label = text(field(target, "label", target_path)?, "$target_path.label")?
+        let scenarios = field(target, "scenarios", target_path)?
+        let scenario_path = "$target_path.scenarios.$scenario"
+        let s = field(scenarios, scenario, "$target_path.scenarios")?
+        let rps = number(field(s, "rps", scenario_path)?, "$scenario_path.rps")?
+        entries.push(Ranked { key: key.clone(), label, rps })
+    }
+    if entries.is_empty() { fail Broken { why: "results.settings.targets has no targets" } }
+    for i in 0..entries.len() {
+        let best = i
+        for j in i + 1..entries.len() {
+            if entries[j].rps > entries[best].rps { best = j }
+        }
+        if best != i { entries.swap(i, best) }
+    }
+    let top = entries[0].rps
+    let out = "<figure class=\"chart\"><figcaption><b>$title</b> <span>$caption</span></figcaption><ol>"
+    for e in entries {
+        let class = if e.key == "blood" { " class=\"self\"" } else { "" }
+        let share = if top > 0.0 { e.rps / top * 100.0 } else { 0.0 }
+        out.push("<li$class style=\"--share:${fixed(share, 1)}%\"><span class=\"who\">${escape(e.label)}</span><span class=\"bar\"></span><span class=\"rps\">${commas(e.rps)}</span></li>")
+    }
+    out.push("</ol></figure>")
+    out
+}
