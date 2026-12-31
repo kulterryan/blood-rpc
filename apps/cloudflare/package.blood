@@ -1,0 +1,11 @@
+/// Cloudflare Workers adapter for a blood-rpc app, compiled to wasm32-unknown-unknown.
+Package {
+    name: "cloudflare"
+    version: "0.1.0"
+    entry: "cloudflare.main"
+    ffi: Ffi { symbols: ["cf_*"] }
+    deps: [
+        Dep { name: "rpc", source: .Path { path: "../../rpc" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

@@ -1,0 +1,8 @@
+name = "blood-rpc-api"
+main = "worker/index.mjs"
+compatibility_date = "2026-12-26"
+
+# Wrangler treats `*.wasm` imports as CompiledWasm modules by default, so no `rules` entry is
+# needed. Generate worker/blood_rpc.wasm before `wrangler dev` or `wrangler deploy`:
+#   blood build cloudflare.main --target wasm32-unknown-unknown --emit cdylib \
+#     -o apps/cloudflare/worker/blood_rpc.wasm
