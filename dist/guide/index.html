@@ -187,8 +187,8 @@
     deps: [
         <span class="type">Dep</span> {
             name: <span class="string">"rpc"</span>
-            source: .<span class="type">Git</span> { url: <span class="string">"https://github.com/kulterryan/blood-rpc.git"</span>, tag: <span class="string">"v0.3.0"</span>, path: <span class="string">"rpc"</span> }
-            caps: [.<span class="type">Clock</span>, .<span class="type">Fs</span>, .<span class="type">Net</span>, .<span class="type">Process</span>, .<span class="type">Random</span>, .<span class="type">Scheduler</span>, .<span class="type">Stdio</span>]
+            source: .<span class="type">Git</span> { url: <span class="string">"https://github.com/kulterryan/blood-rpc.git"</span>, tag: <span class="string">"v0.3.1"</span>, path: <span class="string">"rpc"</span> }
+            caps: [.<span class="type">Clock</span>, .<span class="type">Env</span>, .<span class="type">Fs</span>, .<span class="type">Net</span>, .<span class="type">Process</span>, .<span class="type">Random</span>, .<span class="type">Scheduler</span>, .<span class="type">Stdio</span>]
         }
     ]
     grants: [
@@ -293,6 +293,16 @@ r.<span class="function">on</span>(GET) { input =&gt; <span class="type">Store</
 <h3 id="errors-and-observation">🛡️ Errors and observation</h3>
 <p><code>rpc.Http</code> and <code>rpc.Http.Cors</code> need an <code>rpc.Observer</code> layer. Provide <code>rpc.Observer.Stderr</code> to log failures to standard error, <code>rpc.Observer.Noop</code> to silence them, or a custom layer that records or forwards <code>ErrorEvent</code>s. Every protocol error, handler failure, unknown method, and <strong>suppressed notification failure</strong> is reported with its source, method, wire code, message, domain code, and optional <code>detail</code>. <code>detail</code> from <code>rpc.Error.with_detail</code> or <code>rpc.internal_cause</code> is server-side only and never appears in a response.</p>
 <p><code>rpc.internal_error(message)</code> sends <code>message</code> to the client, so keep secrets out of it; use <code>rpc.internal_cause(detail)</code> for a safe <code>&quot;Internal error&quot;</code> response with the detail sent only to the observer. <code>rpc.app_error(code, message)</code> returns an application-defined JSON-RPC code, and <code>.with_data(value)</code> adds structured data to the domain error inside <code>error.data</code>.</p>
+<h3 id="env-files">🔐 Env files</h3>
+<p><code>rpc.load_env()</code> detects <code>.env</code>, <code>.dev.vars</code> and <code>.env.local</code> in the working directory and returns a <code>std.sys.EnvPatch</code>. Provide it with <code>std.sys.Env.Overlay</code> so <code>std.sys.Env.var</code> sees the file values:</p>
+<div class="code"><pre tabindex="0"><code><span class="keyword">provide</span> { std.sys.<span class="type">Host</span> } {
+    <span class="keyword">let</span> env = rpc.<span class="function">load_env</span>()?
+    <span class="keyword">provide</span> { std.sys.<span class="type">Env</span>.<span class="type">Overlay</span>(env), <span class="type">App</span>.<span class="type">Live</span>, rpc.<span class="type">Http</span>, rpc.<span class="type">Observer</span>.<span class="type">Stderr</span> } {
+        rpc.<span class="function">serve</span>(<span class="number">7373</span>)?
+    }
+}
+</code></pre></div>
+<p>Files layer in the order <code>.env</code>, <code>.dev.vars</code>, <code>.env.local</code>, so later files override earlier ones, while variables already set in the process environment win over every file. Blank lines and <code>#</code> comments are skipped; <code>export KEY=VALUE</code>, single- and double-quoted values, inline comments, and common <code>\n</code>/<code>\t</code>/<code>\\</code>/<code>\&quot;</code> escapes are accepted. Each loaded file is logged to standard error with its variable count (<code>env: loaded .env (3 variables)</code>); values are never logged. When no file exists it logs <code>env: no env file found (checked .env, .dev.vars, .env.local)</code>. Malformed lines fail with <code>std.Malformed</code> carrying the zero-based line number.</p>
 <h2 id="plugins">🧩 Plugins</h2>
 <p>A plugin is a named installation block. Declare its identity once as a <code>const</code>, then install it with <code>r.plugin</code>; the block can add procedures, use the app&#39;s services, capture configuration, and guard a group:</p>
 <div class="code"><pre tabindex="0"><code><span class="keyword">const</span> TODOS: rpc.<span class="type">Plugin</span> = rpc.<span class="function">plugin</span>(<span class="string">"todos"</span>, <span class="string">"The todo procedures."</span>)
@@ -362,7 +372,7 @@ r.<span class="function">stream</span>(TICKS) { <span class="keyword">move</span
 }?
 </code></pre></div>
 <p>Items go out in order, one Server-Sent Event each: <code>event: item</code> with the item&#39;s JSON as its <code>data</code>. A handler failure is an ordinary JSON error response with the matching status. <code>StreamProc</code> and <code>Proc</code> are separate types, so a stream can&#39;t accidentally be registered with <code>r.on</code> or called with <code>api.call</code>.</p>
-<p>In v0.3.0 this is <strong>buffered SSE</strong>: the handler runs to completion before the response starts, so it fits finite result sets, not live token feeds or long-lived producers. Once the response starts, items are sent as a chunked Server-Sent Events stream and the client can stop reading early.</p>
+<p>In v0.3.1 this is <strong>buffered SSE</strong>: the handler runs to completion before the response starts, so it fits finite result sets, not live token feeds or long-lived producers. Once the response starts, items are sent as a chunked Server-Sent Events stream and the client can stop reading early.</p>
 <p>On the client, <code>collect</code> waits for the whole stream and returns its items; <code>stream</code> gives each item to your callback as it arrives, and returning <code>false</code> stops reading and closes the stream:</p>
 <div class="code"><pre tabindex="0"><code><span class="keyword">let</span> api = rpc.<span class="type">Client</span>.<span class="function">new</span>(<span class="string">"http://127.0.0.1:7373"</span>)
 
@@ -389,7 +399,7 @@ data: {<span class="string">"n"</span>:<span class="number">2</span>}
 <li><strong>HTTP details:</strong> the response is <code>text/event-stream; charset=utf-8</code> with chunked framing and no <code>Content-Length</code>. CORS and <code>r.calls(&quot;admin.&quot;)</code> guards apply to streams like any other procedure.</li>
 <li><strong>Errors after items:</strong> call <code>out.fail(err)</code> after <code>out.send(..)</code> to end the stream with <code>event: error</code> whose JSON <code>data</code> is a JSON-RPC error Response; the client raises the same <code>rpc.Error</code>. A normal handler <code>fail</code> still produces an ordinary JSON-RPC error response before streaming starts.</li>
 <li><strong>Contract:</strong> OpenAPI lists each stream under <code>text/event-stream</code> with the item schema.</li>
-<li><strong>Not yet:</strong> live producers, subscriptions, and client-to-server streams; v0.3.0 is buffered SSE only.</li>
+<li><strong>Not yet:</strong> live producers, subscriptions, and client-to-server streams; v0.3.1 is buffered SSE only.</li>
 </ul>
 <h2 id="in-the-bloodstream">🩸 In the bloodstream</h2>
 <p><code>POST /rpc</code> speaks <strong>JSON-RPC 2.0</strong>:</p>
@@ -448,7 +458,7 @@ data: {<span class="string">"n"</span>:<span class="number">2</span>}
     <footer>
       <div class="wrap">
         <p>🩸 Site and framework written in <a href="https://blood-lang.org">Blood</a>. Sweat and tears not included.</p>
-        <p><a href="../#benchmarks">Benchmarks</a> · <a href="../#faq">FAQ</a> · <a href="../guide/">Guide</a> · <a href="https://github.com/kulterryan/blood-rpc/blob/main/LICENSE">MIT licensed</a> · <a href="https://github.com/kulterryan/blood-rpc/tree/v0.3.0">v0.3.0</a></p>
+        <p><a href="../#benchmarks">Benchmarks</a> · <a href="../#faq">FAQ</a> · <a href="../guide/">Guide</a> · <a href="https://github.com/kulterryan/blood-rpc/blob/main/LICENSE">MIT licensed</a> · <a href="https://github.com/kulterryan/blood-rpc/tree/v0.3.1">v0.3.1</a></p>
       </div>
     </footer>
   </body>

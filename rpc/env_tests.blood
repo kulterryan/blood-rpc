@@ -1,0 +1,98 @@
+namespace rpc.env_tests
+
+test "load_env reads .env, applies it through an overlay and logs the file" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write(".env", b"# comment\nFOO=bar\nQUOTED=\"hello world\"\n")?
+        let env = rpc.load_env()?
+        let log = std.sys.Stdio.Capture.stderr_text()?
+        assert log.contains("env: loaded .env (2 variables)")
+        provide { std.sys.Env.Overlay(env) } {
+            assert std.sys.Env.var("FOO") == .Some("bar")
+            assert std.sys.Env.var("QUOTED") == .Some("hello world")
+        }
+    }
+}
+
+test "load_env supports .dev.vars and .env.local" {
+    for name in [".dev.vars", ".env.local"] {
+        provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
+            std.sys.Fs.write(name, b"KEY=value\n")?
+            let env = rpc.load_env()?
+            let log = std.sys.Stdio.Capture.stderr_text()?
+            assert log.contains("env: loaded $name (1 variable)")
+            provide { std.sys.Env.Overlay(env) } {
+                assert std.sys.Env.var("KEY") == .Some("value")
+            }
+        }
+    }
+}
+
+test "env files layer in precedence order and existing env wins" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("REAL", "process")
+        std.sys.Fs.write(".env", b"FOO=base\nA=1\nREAL=file\n")?
+        std.sys.Fs.write(".dev.vars", b"FOO=dev\nB=2\n")?
+        std.sys.Fs.write(".env.local", b"FOO=local\nC=3\n")?
+        let env = rpc.load_env()?
+        let log = std.sys.Stdio.Capture.stderr_text()?
+        assert log.contains("env: loaded .env (3 variables)")
+        assert log.contains("env: loaded .dev.vars (2 variables)")
+        assert log.contains("env: loaded .env.local (2 variables)")
+        let at_env = log.find("env: loaded .env ") ?? 999u64
+        let at_dev = log.find("env: loaded .dev.vars") ?? 999u64
+        let at_local = log.find("env: loaded .env.local") ?? 999u64
+        assert at_env < at_dev && at_dev < at_local
+        provide { std.sys.Env.Overlay(env) } {
+            assert std.sys.Env.var("FOO") == .Some("local")
+            assert std.sys.Env.var("A") == .Some("1")
+            assert std.sys.Env.var("B") == .Some("2")
+            assert std.sys.Env.var("C") == .Some("3")
+            assert std.sys.Env.var("REAL") == .Some("process")
+        }
+    }
+}
+
+test "load_env logs when no env file exists" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
+        let env = rpc.load_env()?
+        let log = std.sys.Stdio.Capture.stderr_text()?
+        assert log.contains("env: no env file found (checked .env, .dev.vars, .env.local)")
+        provide { std.sys.Env.Overlay(env) } {
+            assert std.sys.Env.var("FOO") == .None
+        }
+    }
+}
+
+test "env parsing handles export, quotes, escapes, comments and empty values" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write(
+            ".env",
+            b"export A=1\nB='two words' # comment\nC=\"line\\nnext\\t!\"\nD=plain # trailing\nE=hash#kept\nF=\n",
+        )?
+        let env = rpc.load_env()?
+        provide { std.sys.Env.Overlay(env) } {
+            assert std.sys.Env.var("A") == .Some("1")
+            assert std.sys.Env.var("B") == .Some("two words")
+            assert std.sys.Env.var("C") == .Some("line\nnext\t!")
+            assert std.sys.Env.var("D") == .Some("plain")
+            assert std.sys.Env.var("E") == .Some("hash#kept")
+            assert std.sys.Env.var("F") == .Some("")
+        }
+    }
+}
+
+priv fn malformed_line(text: str) -> u64 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    std.sys.Fs.write(".env", std.bytes.of_str(text)) ?? return 999u64
+    try { let _ = rpc.load_env()?; 999u64 } catch {
+        std.Malformed { at } => at,
+        std.sys.IoError { .. } => 999u64,
+    }
+}
+
+test "malformed env lines fail with the line number" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
+        assert malformed_line("A=1\nNO_EQUALS\n") == 1
+        assert malformed_line("1BAD=value\n") == 0
+        assert malformed_line("A=\"unterminated\n") == 0
+    }
+}

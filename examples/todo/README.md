@@ -54,7 +54,7 @@ curl -sS http://127.0.0.1:7373/rpc \
 # {"jsonrpc":"2.0","error":{"code":-32602,"message":"Invalid params","data":{"code":"invalid_input","message":"..."}},"id":4}
 ```
 
-Other codes: `-32700` parse error, `-32600` invalid request, `-32601` method not found, `-32603` internal error; auth and domain codes include `-32001` unauthorized, `-32003` forbidden and `-32004` not found. `admin.clear` needs `Authorization: Bearer secret` (or `ADMIN_TOKEN`).
+Other codes: `-32700` parse error, `-32600` invalid request, `-32601` method not found, `-32603` internal error; auth and domain codes include `-32001` unauthorized, `-32003` forbidden and `-32004` not found. `admin.clear` needs `Authorization: Bearer secret` (or `ADMIN_TOKEN`). The server calls `rpc.load_env()`, so `ADMIN_TOKEN` may come from the process environment or from `.env`, `.dev.vars`, or `.env.local` in the working directory; the loaded file is logged to standard error.
 
 ## Streaming
 

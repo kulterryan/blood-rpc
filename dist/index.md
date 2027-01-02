@@ -11,7 +11,7 @@ canonical: "https://blood-rpc-web.workers.dev/"
 
 blood-rpc is a small typed RPC framework for [Blood](https://blood-lang.org). One type. Server and client. Same bloodline. It speaks JSON-RPC 2.0 with typed SSE streams and is benchmarked head to head against 13 other frameworks.
 
-- [Install v0.3.0](https://blood-rpc-web.workers.dev/guide/#install)
+- [Install v0.3.1](https://blood-rpc-web.workers.dev/guide/#install)
 - [Read the guide](https://blood-rpc-web.workers.dev/guide/)
 - [View on GitHub](https://github.com/kulterryan/blood-rpc)
 
@@ -142,7 +142,7 @@ Yes. Blood clients share the procedure `const` directly. Any other language can 
 
 ### What do I need to run blood-rpc?
 
-You need Blood 0.0.23 or later. blood-rpc is v0.3.0 and early pre-alpha, so it is not recommended for production yet.
+You need Blood 0.0.23 or later. blood-rpc is v0.3.1 and early pre-alpha, so it is not recommended for production yet.
 
 ### How does validation work?
 
