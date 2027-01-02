@@ -1,0 +1,128 @@
+/// The Cloudflare wasm adapter, exercised in memory: frame in, frame out, no socket.
+namespace cloudflare.cloudflare_tests
+
+priv fn frame(method: u8, path: str, headers: Vec<(str, str)>, body: str) -> Vec<u8> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_byte(method)
+    out.push_u16_le(path.len().to_u16())
+    out.push_str(path)
+    out.push_u16_le(headers.len().to_u16())
+    for pair in headers {
+        out.push_u16_le(pair.0.len().to_u16())
+        out.push_str(pair.0)
+        out.push_u16_le(pair.1.len().to_u16())
+        out.push_str(pair.1)
+    }
+    out.push_u32_le(body.len().to_u32())
+    out.push_str(body)
+    out.into_vec()
+}
+
+priv fn res_u16(b: [u8], at: u64) -> u16 {
+    b[at].to_u16() | (b[at + 1u64].to_u16() << 8u16)
+}
+
+priv fn res_u32(b: [u8], at: u64) -> u32 {
+    b[at].to_u32()
+        | (b[at + 1u64].to_u32() << 8u32)
+        | (b[at + 2u64].to_u32() << 16u32)
+        | (b[at + 3u64].to_u32() << 24u32)
+}
+
+priv struct Parsed {
+    priv status: u16,
+    priv headers: Vec<(str, str)>,
+    priv body: str,
+}
+
+priv fn parse(b: [u8], n: u64) -> Parsed {
+    let at: u64 = 2u64
+    let hc: u64 = res_u16(b, at).to_u64()
+    at += 2u64
+    let hs: Vec<(str, str)> = []
+    for _ in 0..hc {
+        let nl: u64 = res_u16(b, at).to_u64()
+        at += 2u64
+        let name: str = std.bytes.to_str(b[at..at + nl]) ?? ""
+        at += nl
+        let vl: u64 = res_u16(b, at).to_u64()
+        at += 2u64
+        let value: str = std.bytes.to_str(b[at..at + vl]) ?? ""
+        at += vl
+        hs.push((name, value))
+    }
+    let bl: u64 = res_u32(b, at).to_u64()
+    at += 4u64
+    let body: str = std.bytes.to_str(b[at..at + bl]) ?? ""
+    Parsed { status: res_u16(b, 0u64), headers: hs, body }
+}
+
+test "JSON-RPC crosses the wasm frame and reuses the boxed server" {
+    let handle: u64 = cloudflare.cf_init()
+    assert handle != 0u64
+    let req: Vec<u8> = frame(1u8, "/rpc", [("Content-Type", "application/json")],
+        "{\"jsonrpc\":\"2.0\",\"method\":\"greet\",\"params\":{\"name\":\"ada\"},\"id\":1}")
+    let out: Vec<u8> = Vec.filled<u8>(8192u64, 0u8)
+    let n: i32 = cloudflare.cf_call(handle, req.view_of(), mut out.items.slice_mut(0u64, 8192u64))
+    assert n > 0
+    let first: Parsed = parse(out.view_of(), n.to_u64())
+    assert first.status == 200u16
+    assert first.body == "{\"jsonrpc\":\"2.0\",\"result\":\"hi ada\",\"id\":1}"
+
+    let req2: Vec<u8> = frame(1u8, "/rpc", [("Content-Type", "application/json")],
+        "{\"jsonrpc\":\"2.0\",\"method\":\"greet\",\"params\":{\"name\":\"grace\"},\"id\":2}")
+    let out2: Vec<u8> = Vec.filled<u8>(8192u64, 0u8)
+    let m: i32 = cloudflare.cf_call(handle, req2.view_of(), mut out2.items.slice_mut(0u64, 8192u64))
+    assert m > 0
+    let second: Parsed = parse(out2.view_of(), m.to_u64())
+    assert second.body == "{\"jsonrpc\":\"2.0\",\"result\":\"hi grace\",\"id\":2}"
+}
+
+test "a stream comes back as buffered Server-Sent Events" {
+    let handle: u64 = cloudflare.cf_init()
+    let req: Vec<u8> = frame(1u8, "/rpc", [("Content-Type", "application/json")],
+        "{\"jsonrpc\":\"2.0\",\"method\":\"ticks\",\"params\":{\"count\":2},\"id\":3}")
+    let out: Vec<u8> = Vec.filled<u8>(8192u64, 0u8)
+    let n: i32 = cloudflare.cf_call(handle, req.view_of(), mut out.items.slice_mut(0u64, 8192u64))
+    assert n > 0
+    let res: Parsed = parse(out.view_of(), n.to_u64())
+    assert res.status == 200u16
+    assert res.body.contains("event: item")
+    assert res.body.contains("{\"n\":0}")
+    assert res.body.contains("{\"n\":1}")
+    let content_type: (str, str) = res.headers.find({ h => h.0 == "Content-Type" }) ?? ("", "")
+    assert content_type.1.starts_with("text/event-stream")
+}
+
+test "GET /openapi.json and CORS preflight work without sockets" {
+    let handle: u64 = cloudflare.cf_init()
+    let req: Vec<u8> = frame(0u8, "/openapi.json", [], "")
+    let out: Vec<u8> = Vec.filled<u8>(16384u64, 0u8)
+    let n: i32 = cloudflare.cf_call(handle, req.view_of(), mut out.items.slice_mut(0u64, 16384u64))
+    assert n > 0
+    let doc: Parsed = parse(out.view_of(), n.to_u64())
+    assert doc.status == 200u16
+    assert doc.body.contains("\"openapi\": \"3.1.0\"")
+
+    let pre: Vec<u8> = frame(2u8, "/rpc",
+        [("Origin", "https://app.example.com"), ("Access-Control-Request-Method", "POST")], "")
+    let out2: Vec<u8> = Vec.filled<u8>(4096u64, 0u8)
+    let m: i32 = cloudflare.cf_call(handle, pre.view_of(), mut out2.items.slice_mut(0u64, 4096u64))
+    assert m > 0
+    let cors: Parsed = parse(out2.view_of(), m.to_u64())
+    assert cors.status == 204u16
+    assert cors.headers.find({ h => h.0 == "Access-Control-Allow-Origin" }) is .Some(_)
+}
+
+test "bad frames and stale handles answer codes instead of trapping" {
+    let handle: u64 = cloudflare.cf_init()
+    let out: Vec<u8> = Vec.filled<u8>(256u64, 0u8)
+    let bad: Vec<u8> = [9u8]
+    assert cloudflare.cf_call(handle, bad.view_of(), mut out.items.slice_mut(0u64, 256u64)) == -2
+    assert cloudflare.cf_call(handle, [], mut out.items.slice_mut(0u64, 256u64)) == -2
+    let req: Vec<u8> = frame(1u8, "/rpc", [("Content-Type", "application/json")],
+        "{\"jsonrpc\":\"2.0\",\"method\":\"greet\",\"params\":{\"name\":\"ada\"},\"id\":1}")
+    let tiny: Vec<u8> = Vec.filled<u8>(8u64, 0u8)
+    assert cloudflare.cf_call(handle, req.view_of(), mut tiny.items.slice_mut(0u64, 8u64)) == -1
+    assert cloudflare.cf_call(123u64, req.view_of(), mut out.items.slice_mut(0u64, 256u64)) == -3
+}

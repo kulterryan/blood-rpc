@@ -1,0 +1,197 @@
+/// Deploying a blood-rpc app on Cloudflare Workers through WebAssembly.
+///
+/// Workers cannot listen on sockets, so this package never calls `rpc.serve`. Instead it exposes
+/// two wasm exports to a small JavaScript Worker:
+///
+/// - `cf_init() -> u64` compiles the routes once into an `http.TestServer` and stores it in a
+///   `std.hot` box, returning its generation-tagged handle (0 on failure).
+/// - `cf_call(handle, req, out) -> i32` runs one HTTP request through the in-memory HTTP/1.1
+///   pipeline against that server. `req` and `out` are flat u8 buffers on wasm linear memory:
+///
+/// Request frame:  u8 method | u16 path_len | path | u16 header_count | (u16 name_len | name |
+///                 u16 value_len | value)* | u32 body_len | body
+/// Response frame: u16 status | u16 header_count | (u16 name_len | name | u16 value_len | value)*
+///                 | u32 body_len | body
+///
+/// Return value: bytes written to `out` (>= 0), -1 when `out` is too small, -2 for a malformed
+/// request frame, or -3 for an invalid server handle. The frame integers are little-endian.
+namespace cloudflare
+
+@derive(std.Json, rpc.Type)
+struct Hello { name: str }
+
+@derive(std.Json, rpc.Type)
+struct Count { count: u64 }
+
+@derive(std.Json, rpc.Type)
+struct Tick { n: u64 }
+
+const GREET: rpc.Proc<Hello, str> = rpc.query("greet")
+const TICKS: rpc.StreamProc<Count, Tick> = rpc.stream("ticks")
+
+pub layer App.Live: rpc.App {
+    fn routes(mut r: rpc.Router, req: http.Request) fails { rpc.Error } {
+        r.on(GREET) { who => "hi ${who.name}" }?
+        r.stream(TICKS) { move input, out =>
+            for i in 0..input.count { out.send(Tick { n: i }) }
+        }?
+    }
+}
+
+priv const OUT_TOO_SMALL: i32 = -1
+priv const BAD_REQUEST: i32 = -2
+priv const BAD_HANDLE: i32 = -3
+
+priv fn put_u16(mut out: [u8], at: u64, v: u16) {
+    out[at] = (v & 0xffu16).to_u8()
+    out[at + 1u64] = (v >> 8u16).to_u8()
+}
+
+priv fn put_u32(mut out: [u8], at: u64, v: u32) {
+    out[at] = (v & 0xffu32).to_u8()
+    out[at + 1u64] = ((v >> 8u32) & 0xffu32).to_u8()
+    out[at + 2u64] = ((v >> 16u32) & 0xffu32).to_u8()
+    out[at + 3u64] = ((v >> 24u32) & 0xffu32).to_u8()
+}
+
+priv fn u16_at(b: [u8], at: u64) -> u16 {
+    b[at].to_u16() | (b[at + 1u64].to_u16() << 8u16)
+}
+
+priv fn u32_at(b: [u8], at: u64) -> u32 {
+    b[at].to_u32()
+        | (b[at + 1u64].to_u32() << 8u32)
+        | (b[at + 2u64].to_u32() << 16u32)
+        | (b[at + 3u64].to_u32() << 24u32)
+}
+
+priv fn str_at(b: [u8], at: u64, len: u64) -> str {
+    std.bytes.to_str(b[at..at + len]) ?? ""
+}
+
+priv fn match_method(code: u8) -> http.Method {
+    match code {
+        0u8 => .Get,
+        1u8 => .Post,
+        2u8 => .Options,
+        3u8 => .Head,
+        4u8 => .Put,
+        5u8 => .Patch,
+        6u8 => .Delete,
+        _ => .Post,
+    }
+}
+
+/// Parses the request frame into an `http.TestReq`. Every length is bounds-checked first so a
+/// malformed frame answers -2 instead of trapping the wasm instance.
+priv fn parse_req(req: [u8]) -> Option<http.TestReq> {
+    let n: u64 = req.len()
+    if n < 3u64 { return .None }
+    let method: http.Method = match_method(req[0])
+    let at: u64 = 1u64
+    let plen: u64 = u16_at(req, at).to_u64()
+    at += 2u64
+    if at + plen > n { return .None }
+    let path: str = str_at(req, at, plen)
+    at += plen
+    if at + 2u64 > n { return .None }
+    let hcount: u64 = u16_at(req, at).to_u64()
+    at += 2u64
+    let tr: http.TestReq = http.TestReq.new(method, path)
+    for _ in 0..hcount {
+        if at + 2u64 > n { return .None }
+        let nl: u64 = u16_at(req, at).to_u64()
+        at += 2u64
+        if at + nl > n { return .None }
+        let name: str = str_at(req, at, nl)
+        at += nl
+        if at + 2u64 > n { return .None }
+        let vl: u64 = u16_at(req, at).to_u64()
+        at += 2u64
+        if at + vl > n { return .None }
+        let value: str = str_at(req, at, vl)
+        at += vl
+        tr = tr.header(name, value)
+    }
+    if at + 4u64 > n { return .None }
+    let blen: u64 = u32_at(req, at).to_u64()
+    at += 4u64
+    if at + blen > n { return .None }
+    if blen > 0u64 { tr = tr.body_bytes(req[at..at + blen]) }
+    .Some(tr)
+}
+
+/// Serializes an `http.TestRes` into the response frame, or returns -1 when `out` is too small.
+priv fn write_res(res: http.TestRes, mut out: [u8]) -> i32 {
+    let hs: Vec<(str, str)> = res.headers
+    let body: [u8] = res.body.view_of()
+    let needed: u64 = 2u64 + 2u64 + 4u64 + body.len()
+    for pair in hs {
+        needed += 2u64 + pair.0.len() + 2u64 + pair.1.len()
+    }
+    if needed > out.len() { return OUT_TOO_SMALL }
+    let at: u64 = 0u64
+    put_u16(mut out, at, res.status)
+    at += 2u64
+    put_u16(mut out, at, hs.len().to_u16())
+    at += 2u64
+    for pair in hs {
+        put_u16(mut out, at, pair.0.len().to_u16())
+        at += 2u64
+        let i: u64 = 0u64
+        while i < pair.0.len() {
+            out[at + i] = pair.0.byte(i)
+            i += 1u64
+        }
+        at += pair.0.len()
+        put_u16(mut out, at, pair.1.len().to_u16())
+        at += 2u64
+        let j: u64 = 0u64
+        while j < pair.1.len() {
+            out[at + j] = pair.1.byte(j)
+            j += 1u64
+        }
+        at += pair.1.len()
+    }
+    put_u32(mut out, at, body.len().to_u32())
+    at += 4u64
+    let k: u64 = 0u64
+    while k < body.len() {
+        out[at + k] = body[k]
+        k += 1u64
+    }
+    (at + body.len()).to_i32()
+}
+
+/// Compiles the app's routes once and boxes the server for later `cf_call`s. Returns 0 on failure.
+@export("cf_init")
+pub fn cf_init() -> u64 {
+    provide { App.Live, rpc.Http.Cors(["*"]), rpc.Observer.Noop } {
+        let srv: http.TestServer = try { http.TestServer.new()? } catch { _ => return 0u64 }
+        match std.hot.try_box_new(move srv) {
+            .Ok(handle) => handle,
+            .Err(_) => 0u64,
+        }
+    }
+}
+
+/// Handles one HTTP request against the boxed server.
+@export("cf_call")
+pub fn cf_call(handle: u64, req: [u8], mut out: [u8]) -> i32 {
+    provide { App.Live, rpc.Http.Cors(["*"]), rpc.Observer.Noop } {
+        let tr: http.TestReq = match parse_req(req) {
+            .Some(parsed) => parsed,
+            .None => return BAD_REQUEST,
+        }
+        let res: Option<http.TestRes> = std.hot.try_with_box<http.TestServer, http.TestRes>(
+            handle,
+            |srv: http.TestServer| -> http.TestRes { srv.call(tr) },
+        )
+        match res {
+            .Some(answer) => write_res(answer, mut out),
+            .None => BAD_HANDLE,
+        }
+    }
+}
+
+pub fn main() -> u8 { 0 }

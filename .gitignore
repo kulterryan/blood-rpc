@@ -4,3 +4,5 @@
 node_modules/
 blood-bench/.build/
 /.cloudflare/
+apps/cloudflare/worker/*.wasm
+apps/cloudflare/.wrangler/
