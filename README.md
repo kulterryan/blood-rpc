@@ -63,8 +63,8 @@ Package {
     deps: [
         Dep {
             name: "rpc"
-            source: .Git { url: "https://github.com/kulterryan/blood-rpc.git", tag: "v0.3.0", path: "rpc" }
-            caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+            source: .Git { url: "https://github.com/kulterryan/blood-rpc.git", tag: "v0.3.1", path: "rpc" }
+            caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
     ]
     grants: [
@@ -150,6 +150,21 @@ Don't forget the `?`: it carries a handler's failure to the client. `routes` run
 `rpc.Http` and `rpc.Http.Cors` need an `rpc.Observer` layer. Provide `rpc.Observer.Stderr` to log failures to standard error, `rpc.Observer.Noop` to silence them, or a custom layer that records or forwards `ErrorEvent`s. Every protocol error, handler failure, unknown method, and **suppressed notification failure** is reported with its source, method, wire code, message, domain code, and optional `detail`. `detail` from `rpc.Error.with_detail` or `rpc.internal_cause` is server-side only and never appears in a response.
 
 `rpc.internal_error(message)` sends `message` to the client, so keep secrets out of it; use `rpc.internal_cause(detail)` for a safe `"Internal error"` response with the detail sent only to the observer. `rpc.app_error(code, message)` returns an application-defined JSON-RPC code, and `.with_data(value)` adds structured data to the domain error inside `error.data`.
+
+### 🔐 Env files
+
+`rpc.load_env()` detects `.env`, `.dev.vars` and `.env.local` in the working directory and returns a `std.sys.EnvPatch`. Provide it with `std.sys.Env.Overlay` so `std.sys.Env.var` sees the file values:
+
+```blood
+provide { std.sys.Host } {
+    let env = rpc.load_env()?
+    provide { std.sys.Env.Overlay(env), App.Live, rpc.Http, rpc.Observer.Stderr } {
+        rpc.serve(7373)?
+    }
+}
+```
+
+Files layer in the order `.env`, `.dev.vars`, `.env.local`, so later files override earlier ones, while variables already set in the process environment win over every file. Blank lines and `#` comments are skipped; `export KEY=VALUE`, single- and double-quoted values, inline comments, and common `\n`/`\t`/`\\`/`\"` escapes are accepted. Each loaded file is logged to standard error with its variable count (`env: loaded .env (3 variables)`); values are never logged. When no file exists it logs `env: no env file found (checked .env, .dev.vars, .env.local)`. Malformed lines fail with `std.Malformed` carrying the zero-based line number.
 
 ## 🧩 Plugins
 
@@ -238,7 +253,7 @@ r.stream(TICKS) { move input, out =>
 
 Items go out in order, one Server-Sent Event each: `event: item` with the item's JSON as its `data`. A handler failure is an ordinary JSON error response with the matching status. `StreamProc` and `Proc` are separate types, so a stream can't accidentally be registered with `r.on` or called with `api.call`.
 
-In v0.3.0 this is **buffered SSE**: the handler runs to completion before the response starts, so it fits finite result sets, not live token feeds or long-lived producers. Once the response starts, items are sent as a chunked Server-Sent Events stream and the client can stop reading early.
+In v0.3.1 this is **buffered SSE**: the handler runs to completion before the response starts, so it fits finite result sets, not live token feeds or long-lived producers. Once the response starts, items are sent as a chunked Server-Sent Events stream and the client can stop reading early.
 
 On the client, `collect` waits for the whole stream and returns its items; `stream` gives each item to your callback as it arrives, and returning `false` stops reading and closes the stream:
 
@@ -271,7 +286,7 @@ data: {"n":2}
 - **HTTP details:** the response is `text/event-stream; charset=utf-8` with chunked framing and no `Content-Length`. CORS and `r.calls("admin.")` guards apply to streams like any other procedure.
 - **Errors after items:** call `out.fail(err)` after `out.send(..)` to end the stream with `event: error` whose JSON `data` is a JSON-RPC error Response; the client raises the same `rpc.Error`. A normal handler `fail` still produces an ordinary JSON-RPC error response before streaming starts.
 - **Contract:** OpenAPI lists each stream under `text/event-stream` with the item schema.
-- **Not yet:** live producers, subscriptions, and client-to-server streams; v0.3.0 is buffered SSE only.
+- **Not yet:** live producers, subscriptions, and client-to-server streams; v0.3.1 is buffered SSE only.
 
 ## 🩸 In the bloodstream
 

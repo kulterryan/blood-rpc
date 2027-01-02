@@ -180,8 +180,8 @@ test "the site builds from the README as it is" {
         assert home.contains("todos.add</th>") && !home.contains("POST JSON")
         assert home.contains("todos.get</th>") && !home.contains("GET query")
         assert !home.contains("bench_add")
-        assert home.contains("v0.3.0") && !home.contains("v0.1.2")
-        assert home.contains("tree/v0.3.0")
+        assert home.contains("v0.3.1") && !home.contains("v0.1.2")
+        assert home.contains("tree/v0.3.1")
         assert home.contains("typed JSON-RPC 2.0 and SSE for Blood")
         let guide = site.guide(layout, std.sys.Fs.read_text("apps/site/templates/guide.html")?, readme)?
         assert guide.contains("<h2 id=\"install\">")

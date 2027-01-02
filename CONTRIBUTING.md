@@ -62,7 +62,7 @@ Streaming is Server-Sent Events (`text/event-stream`) with one `event: item` per
 - Server: `rpc.stream` / `rpc.StreamProc` / `rpc.Emitter` (including `Emitter.fail` → terminal `event: error` frame), `Router.stream`, and the `rpc.Http` / `rpc.Http.Cors` exchange layers.
 - Client: `Client.stream`, `Client.collect` and the shared private `EventStream` reader (it raises `event: error` payloads as the domain `rpc.Error`).
 - Wire contract: OpenAPI describes the canonical JSON-RPC `/rpc` envelopes and lists stream procedures under `text/event-stream`; batches reject streams; pre-stream failures are ordinary JSON-RPC error responses, and `out.fail(err)` after items emits `event: error` with a JSON-RPC error Response as data.
-- Known v0.3.0 scope: this is buffered SSE. Handlers emit all their items before the response starts, then the items are sent as a chunked SSE stream. There are no live producers, subscriptions or client-to-server streams yet. Update the README caveat if this changes.
+- Known v0.3.1 scope: this is buffered SSE. Handlers emit all their items before the response starts, then the items are sent as a chunked SSE stream. There are no live producers, subscriptions or client-to-server streams yet. Update the README caveat if this changes.
 
 ### Documentation and the website
 

@@ -8,12 +8,15 @@ pub layer App.Live(move admin_token: str): rpc.App needs { Store } {
     }
 }
 
-pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+pub fn main() fails { std.sys.IoError, std.Malformed, http.RouteConflict } {
     provide { std.sys.Host } {
-        // "secret" is only for trying the example out.
-        let token = std.sys.Env.var("ADMIN_TOKEN") ?? "secret"
-        provide { Store.Memory, App.Live(move token), rpc.Http.Cors(["*"]), rpc.Observer.Stderr } {
-            rpc.serve(7373)?
+        let env = rpc.load_env()?
+        provide { std.sys.Env.Overlay(env) } {
+            // "secret" is only for trying the example out.
+            let token = std.sys.Env.var("ADMIN_TOKEN") ?? "secret"
+            provide { Store.Memory, App.Live(move token), rpc.Http.Cors(["*"]), rpc.Observer.Stderr } {
+                rpc.serve(7373)?
+            }
         }
     }
 }
