@@ -427,3 +427,144 @@ test "a stream is Server-Sent Events on the wire and a batch refuses it" {
         assert batch.status == 200 && b.contains("\"code\":-32600") && b.contains("is a stream")
     }
 }
+
+// --- Plugins ---
+
+priv const GREETING_PLUGIN: rpc.Plugin = rpc.plugin("greeting", "Adds greet and ticks.")
+priv const GUARD_PLUGIN: rpc.Plugin = rpc.plugin("admin.guard", "Requires a bearer token for admin.*.")
+priv const NESTED_PLUGIN: rpc.Plugin = rpc.plugin("nested", "Installs greeting and adds admin.reset.")
+priv const CYCLE_A: rpc.Plugin = rpc.plugin("cycle.a")
+priv const CYCLE_B: rpc.Plugin = rpc.plugin("cycle.b")
+priv const EMPTY_PLUGIN: rpc.Plugin = rpc.plugin("")
+
+priv fn install_greeting(mut r: rpc.Router) needs { Visits } fails { rpc.Error } {
+    r.on(GREET) { input =>
+        let name: str = input.name
+        let visits = Visits.next(name) ?? fail rpc.not_found("no visitor named $name")
+        Greeting { text: "plugin hi $name", visits }
+    }?
+    r.stream(TICKS) { move input, out =>
+        for i in 0..input.n { out.send(Tick { n: i }) }
+    }?
+}
+
+priv fn install_ping(mut r: rpc.Router) fails { rpc.Error } {
+    r.on(GREET) { input =>
+        let name: str = input.name
+        Greeting { text: "ping $name", visits: 1 }
+    }?
+}
+
+priv fn install_cycle_a(mut r: rpc.Router) fails { rpc.Error } {
+    r.plugin(CYCLE_B) { mut r => install_cycle_b(mut r)? }?
+    r.on(GREET) { input =>
+        let name: str = input.name
+        Greeting { text: "a $name", visits: 1 }
+    }?
+}
+
+priv fn install_cycle_b(mut r: rpc.Router) fails { rpc.Error } {
+    r.plugin(CYCLE_A) { mut r => install_cycle_a(mut r)? }?
+    r.on(RESET) { _ => rpc.Empty {} }?
+}
+
+priv layer Plugged.App: rpc.App needs { Visits } {
+    fn routes(mut r: rpc.Router, _req: http.Request) fails { rpc.Error } {
+        r.plugin(GREETING_PLUGIN) { mut r => install_greeting(mut r)? }?
+        r.plugin(GREETING_PLUGIN) { mut r => install_greeting(mut r)? }?
+    }
+}
+
+priv layer Guarded.App(move token: str): rpc.App needs { Visits } {
+    fn routes(mut r: rpc.Router, req: http.Request) fails { rpc.Error } {
+        r.plugin(GUARD_PLUGIN) { mut r =>
+            if r.calls("admin.") && req.bearer() != .Some(token.clone()) { fail rpc.unauthorized("sign in first") }
+        }?
+        r.plugin(GREETING_PLUGIN) { mut r => install_greeting(mut r)? }?
+        r.on(RESET) { _ => rpc.Empty {} }?
+    }
+}
+
+priv layer Nested.App: rpc.App needs { Visits } {
+    fn routes(mut r: rpc.Router, _req: http.Request) fails { rpc.Error } {
+        r.plugin(NESTED_PLUGIN) { mut r =>
+            r.plugin(GREETING_PLUGIN) { mut r => install_greeting(mut r)? }?
+            r.on(RESET) { _ => rpc.Empty {} }?
+        }?
+        r.plugin(GREETING_PLUGIN) { mut r => install_greeting(mut r)? }?
+        r.plugin(NESTED_PLUGIN) { mut r => fail rpc.conflict("the nested plugin was installed twice") }?
+    }
+}
+
+priv layer Cycle.App: rpc.App {
+    fn routes(mut r: rpc.Router, _req: http.Request) fails { rpc.Error } {
+        r.plugin(CYCLE_A) { mut r => install_cycle_a(mut r)? }?
+    }
+}
+
+priv layer PlainPlugin.App: rpc.App {
+    fn routes(mut r: rpc.Router, _req: http.Request) fails { rpc.Error } {
+        r.plugin(GREETING_PLUGIN, install_ping)?
+    }
+}
+
+priv layer EmptyPlugin.App: rpc.App {
+    fn routes(mut r: rpc.Router, _req: http.Request) fails { rpc.Error } {
+        r.plugin(EMPTY_PLUGIN) { mut r => r.on(RESET) { _ => rpc.Empty {} }? }?
+    }
+}
+
+test "a plugin adds procedures to the app, the contract and OpenAPI" {
+    provide { Visits.Fixed, Plugged.App, rpc.Http, rpc.Call.Loopback, rpc.Observer.Noop } {
+        let api = rpc.Client.new("http://local")
+        assert api.call(GREET, Hello { name: Name("ada") })? == Greeting { text: "plugin hi ada", visits: 7 }
+        assert api.collect(TICKS, Count { n: 2 })? == [Tick { n: 0 }, Tick { n: 1 }]
+        let c = rpc.contract()?
+        assert c.len() == 2 && c[0].name == "greet" && c[1].name == "ticks"
+        let a = http.call_exchange(http.TestReq.get("/openapi.json"))
+        let text = body_text(a)
+        assert a.status == 200 && text.contains("/rpc/greet") && text.contains("/rpc/ticks")
+    }
+}
+
+test "a plugin can guard a group without running while describing the contract" {
+    provide { Visits.Fixed, Guarded.App("secret"), rpc.Http, rpc.Call.Loopback, rpc.Observer.Noop } {
+        let api = rpc.Client.new("http://local")
+        assert api.call(GREET, Hello { name: Name("ada") })?.text == "plugin hi ada"
+        assert (try api.call(RESET, rpc.Empty {})).err() is .Some(e) && e.code == .Unauthorized
+        assert api.with_bearer("secret").call(RESET, rpc.Empty {})? == rpc.Empty {}
+        assert rpc.contract()?.len() == 3
+    }
+}
+
+test "plugins install once, compose, and ignore repeated installs" {
+    provide { Visits.Fixed, Nested.App, rpc.Http, rpc.Call.Loopback, rpc.Observer.Noop } {
+        let c = rpc.contract()?
+        assert c.len() == 3
+        assert c[0].name == "greet" && c[1].name == "ticks" && c[2].name == "admin.reset"
+        let api = rpc.Client.new("http://local")
+        assert api.call(RESET, rpc.Empty {})? == rpc.Empty {}
+        assert api.call(GREET, Hello { name: Name("ada") })?.text == "plugin hi ada"
+    }
+}
+
+test "plugins can depend on each other in a cycle without installing twice" {
+    provide { Visits.Fixed, Cycle.App, rpc.Http, rpc.Call.Loopback, rpc.Observer.Noop } {
+        let c = rpc.contract()?
+        assert c.len() == 2
+        assert c[0].name == "admin.reset" && c[1].name == "greet"
+    }
+}
+
+test "a plugin without services can be passed as a function" {
+    provide { PlainPlugin.App, rpc.Http, rpc.Call.Loopback, rpc.Observer.Noop } {
+        let api = rpc.Client.new("http://local")
+        assert api.call(GREET, Hello { name: Name("ada") })? == Greeting { text: "ping ada", visits: 1 }
+    }
+}
+
+test "a plugin needs a name" {
+    provide { EmptyPlugin.App, rpc.Http, rpc.Observer.Noop } {
+        assert (try http.compile_exchange()) is .Err(_)
+    }
+}

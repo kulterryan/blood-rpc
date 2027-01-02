@@ -43,6 +43,7 @@ $ curl --json '{"jsonrpc":"2.0","method":"greet","params":{"name":"ada"},"id":1}
 - 🧾 **Speaks JSON-RPC 2.0.** Standard method calls, batches, notifications and integer error codes, with the typed `rpc.Error` preserved in `error.data`.
 - 💉 **Screened before transfusion.** The type system is the validator: `type Title = str where self.len() > 0` is checked before your handler runs.
 - 🫀 **Handlers are plain closures.** They can capture variables, use services and `fail`.
+- 🧩 **Plugins that install once.** A named plugin bundles procedures and guards, composes with other plugins, and never installs twice.
 - 🧪 **Lab tests need no socket.** The same client runs against the app in memory.
 - 🌊 **Streams with types.** A `stream` procedure emits typed items as Server-Sent Events.
 - 🌍 **Universal donor.** OpenAPI for every other language, at `/openapi.json`.
@@ -62,7 +63,7 @@ Package {
     deps: [
         Dep {
             name: "rpc"
-            source: .Git { url: "https://github.com/kulterryan/blood-rpc.git", tag: "v0.2.0", path: "rpc" }
+            source: .Git { url: "https://github.com/kulterryan/blood-rpc.git", tag: "v0.3.0", path: "rpc" }
             caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
     ]
@@ -139,6 +140,7 @@ Don't forget the `?`: it carries a handler's failure to the client. `routes` run
 | fail a stream after items | `out.fail(rpc.not_found("stopped early"))` sends a terminal `event: error` frame |
 | read a header | `req.header("X-Name")`, `req.bearer()` |
 | split up an app | a function: `fn todos(mut r: rpc.Router) needs { Store } fails { rpc.Error }`, called as `todos(mut r)?` |
+| install a plugin once | a named block: `r.plugin(AUTH) { mut r => ... }?`; see [Plugins](#-plugins) |
 | guard a group | `if r.calls("admin.") { require_admin(req)? }`, above the group |
 | allow browsers | `rpc.Http.Cors(["https://app.example.com"])` instead of `rpc.Http` |
 | listen beyond this machine | `rpc.serve_on(http.ANY_ADDR, 7373)?` |
@@ -148,6 +150,41 @@ Don't forget the `?`: it carries a handler's failure to the client. `routes` run
 `rpc.Http` and `rpc.Http.Cors` need an `rpc.Observer` layer. Provide `rpc.Observer.Stderr` to log failures to standard error, `rpc.Observer.Noop` to silence them, or a custom layer that records or forwards `ErrorEvent`s. Every protocol error, handler failure, unknown method, and **suppressed notification failure** is reported with its source, method, wire code, message, domain code, and optional `detail`. `detail` from `rpc.Error.with_detail` or `rpc.internal_cause` is server-side only and never appears in a response.
 
 `rpc.internal_error(message)` sends `message` to the client, so keep secrets out of it; use `rpc.internal_cause(detail)` for a safe `"Internal error"` response with the detail sent only to the observer. `rpc.app_error(code, message)` returns an application-defined JSON-RPC code, and `.with_data(value)` adds structured data to the domain error inside `error.data`.
+
+## 🧩 Plugins
+
+A plugin is a named installation block. Declare its identity once as a `const`, then install it with `r.plugin`; the block can add procedures, use the app's services, capture configuration, and guard a group:
+
+```blood
+const TODOS: rpc.Plugin = rpc.plugin("todos", "The todo procedures.")
+const ADMIN: rpc.Plugin = rpc.plugin("admin", "Adds admin.clear behind the token.")
+
+fn todos(mut r: rpc.Router) needs { Store } fails { rpc.Error } {
+    r.on(ADD) { input => Store.add(input.title) }?
+    r.on(FINISH) { input => Store.finish(input.id) ?? fail rpc.not_found("no todo ${input.id}") }?
+}
+
+layer App.Live(move admin_token: str): rpc.App needs { Store } {
+    fn routes(mut r: rpc.Router, req: http.Request) fails { rpc.Error } {
+        r.plugin(TODOS) { mut r => todos(mut r)? }?
+        r.plugin(ADMIN) { mut r =>
+            if r.calls("admin.") { require_token(req, admin_token)? }
+            r.on(CLEAR) { _ =>
+                Store.clear()
+                rpc.Empty {}
+            }?
+        }?
+    }
+}
+```
+
+- **Once per pass.** Installing a plugin name a second time skips its block, even across groups or nested plugins.
+- **Composition.** A plugin can call `r.plugin` for its dependencies; they install first, and a cycle stops at the plugin already being installed.
+- **Same effects as handlers.** The install block runs as part of `routes`, so it captures the surrounding variables and uses the app's `needs`; failures propagate like any handler failure. Keep work out of the space between handlers and put per-call logic in `r.calls(...)` guards or handlers.
+- **Contract and OpenAPI.** Procedures registered by a plugin appear in `rpc.contract()` and `/openapi.json` like any other.
+- **Order matters.** Put a guard plugin above the procedures it guards.
+- **Names identify a configuration.** Two different configurations of one plugin need different names, such as `"auth.admin"` and `"auth.user"`.
+- **Plain functions work too.** A plugin with no services can skip the closure: `r.plugin(HEALTH, health)?`.
 
 ## 📞 Calling
 
@@ -201,7 +238,7 @@ r.stream(TICKS) { move input, out =>
 
 Items go out in order, one Server-Sent Event each: `event: item` with the item's JSON as its `data`. A handler failure is an ordinary JSON error response with the matching status. `StreamProc` and `Proc` are separate types, so a stream can't accidentally be registered with `r.on` or called with `api.call`.
 
-In v0.2.0 this is **buffered SSE**: the handler runs to completion before the response starts, so it fits finite result sets, not live token feeds or long-lived producers. Once the response starts, items are sent as a chunked Server-Sent Events stream and the client can stop reading early.
+In v0.3.0 this is **buffered SSE**: the handler runs to completion before the response starts, so it fits finite result sets, not live token feeds or long-lived producers. Once the response starts, items are sent as a chunked Server-Sent Events stream and the client can stop reading early.
 
 On the client, `collect` waits for the whole stream and returns its items; `stream` gives each item to your callback as it arrives, and returning `false` stops reading and closes the stream:
 
@@ -234,7 +271,7 @@ data: {"n":2}
 - **HTTP details:** the response is `text/event-stream; charset=utf-8` with chunked framing and no `Content-Length`. CORS and `r.calls("admin.")` guards apply to streams like any other procedure.
 - **Errors after items:** call `out.fail(err)` after `out.send(..)` to end the stream with `event: error` whose JSON `data` is a JSON-RPC error Response; the client raises the same `rpc.Error`. A normal handler `fail` still produces an ordinary JSON-RPC error response before streaming starts.
 - **Contract:** OpenAPI lists each stream under `text/event-stream` with the item schema.
-- **Not yet:** live producers, subscriptions, and client-to-server streams; v0.2.0 is buffered SSE only.
+- **Not yet:** live producers, subscriptions, and client-to-server streams; v0.3.0 is buffered SSE only.
 
 ## 🩸 In the bloodstream
 

@@ -1,0 +1,60 @@
+/// Reusable bundles of procedures and guards.
+///
+/// A plugin is a named installation block. Write the block next to `r.plugin`; it runs once
+/// per call to `routes`, so it can register procedures and guard a group:
+///
+/// ```blood
+/// const ADMIN: rpc.Plugin = rpc.plugin("admin", "Admin-only procedures.")
+///
+/// r.plugin(ADMIN) { mut r =>
+///     if r.calls("admin.") { require_token(req, token)? }
+/// }?
+/// ```
+///
+/// Installing a plugin with the same name twice in one pass skips the second install. Plugins
+/// may install other plugins from inside their block: dependencies install first, and cycles
+/// stop when a plugin is already being installed. Plugin procedures appear in [[contract]] and
+/// [[openapi]] like any other procedure.
+namespace rpc
+
+/// A named, reusable bundle of procedures and guards, installed with [[Router.plugin]].
+///
+/// `name` is the plugin's identity for deduplication; give two configurations of the same
+/// plugin different names. `doc` is one line about what the plugin adds.
+@derive(Eq, Show)
+pub struct Plugin {
+    pub name: str,
+    pub doc: str = "",
+}
+
+/// Declares a plugin named `name`. Dots group plugin names: `"todos"`, `"auth.admin"`.
+pub fn plugin(name: str, doc: str = "") -> Plugin {
+    Plugin { name: name.clone(), doc: doc.clone() }
+}
+
+/// Installs `plugin` once per pass of `routes` by running `install`.
+///
+/// ```blood
+/// r.plugin(TODOS) { mut r => todos(mut r)? }?
+/// ```
+///
+/// `install` can capture the surrounding `routes` variables and use its services, so a plugin
+/// can be configured and still fail with the app's [[Error]]. Put the install above the
+/// procedures it guards; guards use [[Router.calls]] so they run for calls only, never while
+/// describing the API. Installing an already-installed plugin name is a no-op, and a plugin
+/// installed from inside another plugin runs in dependency order. A plugin needs a non-empty
+/// name.
+///
+/// It's `@inline` so that closures inside `install` can use the app's own services and capture
+/// variables.
+@inline
+pub fn Router.plugin(
+    mut r: Router,
+    plugin: Plugin,
+    install: (mut Router) -> () fails E,
+) fails { E, Error } {
+    if plugin.name.is_empty() { fail internal_error("a plugin needs a name") }
+    if r.plugins.contains(plugin.name) { return }
+    r.plugins.push(plugin.name.clone())
+    install(mut r)?
+}

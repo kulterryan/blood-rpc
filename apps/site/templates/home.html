@@ -65,7 +65,7 @@
       <p class="pill"><svg class="icon" aria-hidden="true"><use href="#i-drop"/></svg>Typed JSON-RPC 2.0 + SSE for Blood</p>
       <p class="lede">blood-rpc is a small typed RPC framework for <a href="https://blood-lang.org">Blood</a>. One type. Server and client. Same bloodline. It speaks JSON-RPC 2.0 with typed SSE streams and is benchmarked head to head against 13 other frameworks.</p>
       <div class="actions">
-        <a class="button" href="guide/#install">Install v0.2.0</a>
+        <a class="button" href="guide/#install">Install v0.3.0</a>
         <a class="button quiet" href="https://github.com/kulterryan/blood-rpc">View on GitHub</a>
       </div>
     </div>
@@ -240,11 +240,15 @@
     </article>
     <article>
       <h3>What do I need to run blood-rpc?</h3>
-      <p>You need Blood 0.0.23 or later. blood-rpc is v0.2.0 and early pre-alpha, so it is not recommended for production yet.</p>
+      <p>You need Blood 0.0.23 or later. blood-rpc is v0.3.0 and early pre-alpha, so it is not recommended for production yet.</p>
     </article>
     <article>
       <h3>How does validation work?</h3>
       <p>The type system is the validator. Refined types such as <code>Title</code> are checked before a handler runs, and invalid input becomes JSON-RPC <code>-32602 Invalid params</code> with the typed <code>rpc.Error</code> preserved in <code>error.data</code>.</p>
+    </article>
+    <article>
+      <h3>Does blood-rpc support plugins?</h3>
+      <p>Yes. Declare an <code>rpc.Plugin</code> with <code>rpc.plugin("name")</code> and install it with <code>r.plugin(PLUGIN) { mut r =&gt; ... }?</code>. Plugins can add procedures, use the app's services, capture configuration, guard groups, and compose with other plugins. Installing the same name twice in one routes pass is skipped, and plugin procedures appear in the contract and OpenAPI.</p>
     </article>
   </div>
 </section>
@@ -253,7 +257,7 @@
   <div class="wrap split">
     <div>
       <h2>Before you bleed</h2>
-      <p>Read the side effects first. This is v0.2.0 of a framework for a language that is itself early pre-alpha.</p>
+      <p>Read the side effects first. This is v0.3.0 of a framework for a language that is itself early pre-alpha.</p>
       <div class="actions">
         <a class="button" href="guide/#install">Read the install steps</a>
         <a class="button quiet" href="https://github.com/kulterryan/blood-rpc/tree/main/examples/todo">See the todo example</a>

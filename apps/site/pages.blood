@@ -95,17 +95,18 @@ priv const HOME_JSON_LD: str = r#"{
       "applicationSubCategory": "RPC framework",
       "operatingSystem": "Linux, macOS",
       "programmingLanguage": "Blood",
-      "softwareVersion": "0.2.0",
+      "softwareVersion": "0.3.0",
       "license": "https://github.com/kulterryan/blood-rpc/blob/main/LICENSE",
       "codeRepository": "https://github.com/kulterryan/blood-rpc",
-      "downloadUrl": "https://github.com/kulterryan/blood-rpc/tree/v0.2.0",
+      "downloadUrl": "https://github.com/kulterryan/blood-rpc/tree/v0.3.0",
       "featureList": [
         "Typed RPC procedures shared by server and client",
         "JSON-RPC 2.0 over HTTP with batches and notifications",
         "Typed Server-Sent Events streaming",
         "Type validation before handlers run",
         "In-memory loopback tests without sockets",
-        "OpenAPI 3.1 for other languages"
+        "OpenAPI 3.1 for other languages",
+        "Named plugins that install once and compose"
       ],
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
       "author": { "@id": "{{origin}}/#person" },
@@ -159,7 +160,7 @@ priv const HOME_JSON_LD: str = r#"{
           "name": "What do I need to run blood-rpc?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "You need Blood 0.0.23 or later. blood-rpc is v0.2.0 and early pre-alpha, so it is not recommended for production yet."
+            "text": "You need Blood 0.0.23 or later. blood-rpc is v0.3.0 and early pre-alpha, so it is not recommended for production yet."
           }
         },
         {
@@ -168,6 +169,14 @@ priv const HOME_JSON_LD: str = r#"{
           "acceptedAnswer": {
             "@type": "Answer",
             "text": "The type system is the validator. Refined types such as Title are checked before a handler runs, and invalid input becomes JSON-RPC -32602 Invalid params with the typed rpc.Error preserved in error.data."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does blood-rpc support plugins?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. Declare an rpc.Plugin with rpc.plugin(name) and install it with r.plugin(PLUGIN). Plugins can add procedures, use the app's services, capture configuration, guard groups, and compose with other plugins. Installing the same name twice in one routes pass is skipped, and plugin procedures appear in the contract and OpenAPI."
           }
         }
       ]

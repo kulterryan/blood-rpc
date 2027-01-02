@@ -135,6 +135,7 @@
 <li><a href="#benchmarks">Benchmarks</a></li>
 <li><a href="#procedures">Procedures</a></li>
 <li><a href="#handlers">Handlers</a></li>
+<li><a href="#plugins">Plugins</a></li>
 <li><a href="#calling">Calling</a></li>
 <li><a href="#streaming">Streaming</a></li>
 <li><a href="#in-the-bloodstream">In the bloodstream</a></li>
@@ -170,6 +171,7 @@
 <li>🧾 <strong>Speaks JSON-RPC 2.0.</strong> Standard method calls, batches, notifications and integer error codes, with the typed <code>rpc.Error</code> preserved in <code>error.data</code>.</li>
 <li>💉 <strong>Screened before transfusion.</strong> The type system is the validator: <code>type Title = str where self.len() &gt; 0</code> is checked before your handler runs.</li>
 <li>🫀 <strong>Handlers are plain closures.</strong> They can capture variables, use services and <code>fail</code>.</li>
+<li>🧩 <strong>Plugins that install once.</strong> A named plugin bundles procedures and guards, composes with other plugins, and never installs twice.</li>
 <li>🧪 <strong>Lab tests need no socket.</strong> The same client runs against the app in memory.</li>
 <li>🌊 <strong>Streams with types.</strong> A <code>stream</code> procedure emits typed items as Server-Sent Events.</li>
 <li>🌍 <strong>Universal donor.</strong> OpenAPI for every other language, at <code>/openapi.json</code>.</li>
@@ -185,7 +187,7 @@
     deps: [
         <span class="type">Dep</span> {
             name: <span class="string">"rpc"</span>
-            source: .<span class="type">Git</span> { url: <span class="string">"https://github.com/kulterryan/blood-rpc.git"</span>, tag: <span class="string">"v0.2.0"</span>, path: <span class="string">"rpc"</span> }
+            source: .<span class="type">Git</span> { url: <span class="string">"https://github.com/kulterryan/blood-rpc.git"</span>, tag: <span class="string">"v0.3.0"</span>, path: <span class="string">"rpc"</span> }
             caps: [.<span class="type">Clock</span>, .<span class="type">Fs</span>, .<span class="type">Net</span>, .<span class="type">Process</span>, .<span class="type">Random</span>, .<span class="type">Scheduler</span>, .<span class="type">Stdio</span>]
         }
     ]
@@ -271,6 +273,10 @@ r.<span class="function">on</span>(GET) { input =&gt; <span class="type">Store</
 <td>a function: <code>fn todos(mut r: rpc.Router) needs { Store } fails { rpc.Error }</code>, called as <code>todos(mut r)?</code></td>
 </tr>
 <tr>
+<td>install a plugin once</td>
+<td>a named block: <code>r.plugin(AUTH) { mut r =&gt; ... }?</code>; see <a href="#plugins">Plugins</a></td>
+</tr>
+<tr>
 <td>guard a group</td>
 <td><code>if r.calls(&quot;admin.&quot;) { require_admin(req)? }</code>, above the group</td>
 </tr>
@@ -287,6 +293,38 @@ r.<span class="function">on</span>(GET) { input =&gt; <span class="type">Store</
 <h3 id="errors-and-observation">🛡️ Errors and observation</h3>
 <p><code>rpc.Http</code> and <code>rpc.Http.Cors</code> need an <code>rpc.Observer</code> layer. Provide <code>rpc.Observer.Stderr</code> to log failures to standard error, <code>rpc.Observer.Noop</code> to silence them, or a custom layer that records or forwards <code>ErrorEvent</code>s. Every protocol error, handler failure, unknown method, and <strong>suppressed notification failure</strong> is reported with its source, method, wire code, message, domain code, and optional <code>detail</code>. <code>detail</code> from <code>rpc.Error.with_detail</code> or <code>rpc.internal_cause</code> is server-side only and never appears in a response.</p>
 <p><code>rpc.internal_error(message)</code> sends <code>message</code> to the client, so keep secrets out of it; use <code>rpc.internal_cause(detail)</code> for a safe <code>&quot;Internal error&quot;</code> response with the detail sent only to the observer. <code>rpc.app_error(code, message)</code> returns an application-defined JSON-RPC code, and <code>.with_data(value)</code> adds structured data to the domain error inside <code>error.data</code>.</p>
+<h2 id="plugins">🧩 Plugins</h2>
+<p>A plugin is a named installation block. Declare its identity once as a <code>const</code>, then install it with <code>r.plugin</code>; the block can add procedures, use the app&#39;s services, capture configuration, and guard a group:</p>
+<div class="code"><pre tabindex="0"><code><span class="keyword">const</span> TODOS: rpc.<span class="type">Plugin</span> = rpc.<span class="function">plugin</span>(<span class="string">"todos"</span>, <span class="string">"The todo procedures."</span>)
+<span class="keyword">const</span> ADMIN: rpc.<span class="type">Plugin</span> = rpc.<span class="function">plugin</span>(<span class="string">"admin"</span>, <span class="string">"Adds admin.clear behind the token."</span>)
+
+<span class="keyword">fn</span> <span class="function">todos</span>(<span class="keyword">mut</span> r: rpc.<span class="type">Router</span>) <span class="keyword">needs</span> { <span class="type">Store</span> } <span class="keyword">fails</span> { rpc.<span class="type">Error</span> } {
+    r.<span class="function">on</span>(ADD) { input =&gt; <span class="type">Store</span>.<span class="function">add</span>(input.title) }?
+    r.<span class="function">on</span>(FINISH) { input =&gt; <span class="type">Store</span>.<span class="function">finish</span>(input.id) ?? <span class="keyword">fail</span> rpc.<span class="function">not_found</span>(<span class="string">"no todo ${input.id}"</span>) }?
+}
+
+<span class="keyword">layer</span> <span class="type">App</span>.<span class="type">Live</span>(<span class="keyword">move</span> admin_token: <span class="type">str</span>): rpc.<span class="type">App</span> <span class="keyword">needs</span> { <span class="type">Store</span> } {
+    <span class="keyword">fn</span> <span class="function">routes</span>(<span class="keyword">mut</span> r: rpc.<span class="type">Router</span>, req: http.<span class="type">Request</span>) <span class="keyword">fails</span> { rpc.<span class="type">Error</span> } {
+        r.<span class="function">plugin</span>(TODOS) { <span class="keyword">mut</span> r =&gt; <span class="function">todos</span>(<span class="keyword">mut</span> r)? }?
+        r.<span class="function">plugin</span>(ADMIN) { <span class="keyword">mut</span> r =&gt;
+            <span class="keyword">if</span> r.<span class="function">calls</span>(<span class="string">"admin."</span>) { <span class="function">require_token</span>(req, admin_token)? }
+            r.<span class="function">on</span>(CLEAR) { _ =&gt;
+                <span class="type">Store</span>.<span class="function">clear</span>()
+                rpc.<span class="type">Empty</span> {}
+            }?
+        }?
+    }
+}
+</code></pre></div>
+<ul>
+<li><strong>Once per pass.</strong> Installing a plugin name a second time skips its block, even across groups or nested plugins.</li>
+<li><strong>Composition.</strong> A plugin can call <code>r.plugin</code> for its dependencies; they install first, and a cycle stops at the plugin already being installed.</li>
+<li><strong>Same effects as handlers.</strong> The install block runs as part of <code>routes</code>, so it captures the surrounding variables and uses the app&#39;s <code>needs</code>; failures propagate like any handler failure. Keep work out of the space between handlers and put per-call logic in <code>r.calls(...)</code> guards or handlers.</li>
+<li><strong>Contract and OpenAPI.</strong> Procedures registered by a plugin appear in <code>rpc.contract()</code> and <code>/openapi.json</code> like any other.</li>
+<li><strong>Order matters.</strong> Put a guard plugin above the procedures it guards.</li>
+<li><strong>Names identify a configuration.</strong> Two different configurations of one plugin need different names, such as <code>&quot;auth.admin&quot;</code> and <code>&quot;auth.user&quot;</code>.</li>
+<li><strong>Plain functions work too.</strong> A plugin with no services can skip the closure: <code>r.plugin(HEALTH, health)?</code>.</li>
+</ul>
 <h2 id="calling">📞 Calling</h2>
 <div class="code"><pre tabindex="0"><code><span class="keyword">let</span> api = rpc.<span class="type">Client</span>.<span class="function">new</span>(<span class="string">"http://127.0.0.1:7373"</span>).<span class="function">with_bearer</span>(token)
 <span class="keyword">let</span> todo = api.<span class="function">call</span>(ADD, <span class="type">NewTodo</span> { title: <span class="type">Title</span>(<span class="string">"buy milk"</span>) })?
@@ -324,7 +362,7 @@ r.<span class="function">stream</span>(TICKS) { <span class="keyword">move</span
 }?
 </code></pre></div>
 <p>Items go out in order, one Server-Sent Event each: <code>event: item</code> with the item&#39;s JSON as its <code>data</code>. A handler failure is an ordinary JSON error response with the matching status. <code>StreamProc</code> and <code>Proc</code> are separate types, so a stream can&#39;t accidentally be registered with <code>r.on</code> or called with <code>api.call</code>.</p>
-<p>In v0.2.0 this is <strong>buffered SSE</strong>: the handler runs to completion before the response starts, so it fits finite result sets, not live token feeds or long-lived producers. Once the response starts, items are sent as a chunked Server-Sent Events stream and the client can stop reading early.</p>
+<p>In v0.3.0 this is <strong>buffered SSE</strong>: the handler runs to completion before the response starts, so it fits finite result sets, not live token feeds or long-lived producers. Once the response starts, items are sent as a chunked Server-Sent Events stream and the client can stop reading early.</p>
 <p>On the client, <code>collect</code> waits for the whole stream and returns its items; <code>stream</code> gives each item to your callback as it arrives, and returning <code>false</code> stops reading and closes the stream:</p>
 <div class="code"><pre tabindex="0"><code><span class="keyword">let</span> api = rpc.<span class="type">Client</span>.<span class="function">new</span>(<span class="string">"http://127.0.0.1:7373"</span>)
 
@@ -351,7 +389,7 @@ data: {<span class="string">"n"</span>:<span class="number">2</span>}
 <li><strong>HTTP details:</strong> the response is <code>text/event-stream; charset=utf-8</code> with chunked framing and no <code>Content-Length</code>. CORS and <code>r.calls(&quot;admin.&quot;)</code> guards apply to streams like any other procedure.</li>
 <li><strong>Errors after items:</strong> call <code>out.fail(err)</code> after <code>out.send(..)</code> to end the stream with <code>event: error</code> whose JSON <code>data</code> is a JSON-RPC error Response; the client raises the same <code>rpc.Error</code>. A normal handler <code>fail</code> still produces an ordinary JSON-RPC error response before streaming starts.</li>
 <li><strong>Contract:</strong> OpenAPI lists each stream under <code>text/event-stream</code> with the item schema.</li>
-<li><strong>Not yet:</strong> live producers, subscriptions, and client-to-server streams; v0.2.0 is buffered SSE only.</li>
+<li><strong>Not yet:</strong> live producers, subscriptions, and client-to-server streams; v0.3.0 is buffered SSE only.</li>
 </ul>
 <h2 id="in-the-bloodstream">🩸 In the bloodstream</h2>
 <p><code>POST /rpc</code> speaks <strong>JSON-RPC 2.0</strong>:</p>
@@ -410,7 +448,7 @@ data: {<span class="string">"n"</span>:<span class="number">2</span>}
     <footer>
       <div class="wrap">
         <p>🩸 Site and framework written in <a href="https://blood-lang.org">Blood</a>. Sweat and tears not included.</p>
-        <p><a href="../#benchmarks">Benchmarks</a> · <a href="../#faq">FAQ</a> · <a href="../guide/">Guide</a> · <a href="https://github.com/kulterryan/blood-rpc/blob/main/LICENSE">MIT licensed</a> · <a href="https://github.com/kulterryan/blood-rpc/tree/v0.2.0">v0.2.0</a></p>
+        <p><a href="../#benchmarks">Benchmarks</a> · <a href="../#faq">FAQ</a> · <a href="../guide/">Guide</a> · <a href="https://github.com/kulterryan/blood-rpc/blob/main/LICENSE">MIT licensed</a> · <a href="https://github.com/kulterryan/blood-rpc/tree/v0.3.0">v0.3.0</a></p>
       </div>
     </footer>
   </body>

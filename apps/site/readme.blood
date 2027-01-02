@@ -70,7 +70,8 @@ pub fn render_guide(readme: str) -> (str, str) fails { Broken } {
                     .replace("<blockquote>\n<p>[!WARNING]\n", "<aside class=\"warning\"><p>")
                     .replace("</blockquote>", "</aside>")
                     // GitHub keeps a leading dash where an emoji heading starts; our guide ids do not.
-                    .replace("href=\"#-streaming\"", "href=\"#streaming\""))
+                    .replace("href=\"#-streaming\"", "href=\"#streaming\"")
+                    .replace("href=\"#-plugins\"", "href=\"#plugins\""))
             }
         }
     }
@@ -88,6 +89,7 @@ pub fn guide_markdown(readme: str) -> str fails { Broken } {
         .replace("](blood-bench/README.md)", "]($REPO/blob/main/blood-bench/README.md)")
         .replace("](blood-bench)", "]($REPO/tree/main/blood-bench)")
         .replace("](#-streaming)", "](${ORIGIN}/guide/#streaming)")
+        .replace("](#-plugins)", "](${ORIGIN}/guide/#plugins)")
 }
 
 /// `<h2 id="install">💉 Install</h2>` as a link to it, without the emoji.
