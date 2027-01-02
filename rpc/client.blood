@@ -370,7 +370,7 @@ pub fn Client.batch(c: Client, calls: Vec<BatchCall>) -> Vec<BatchResult> needs 
 /// The transport must deliver the response body as it arrives for items to be read incrementally:
 /// `http.Client.Live` or `http.Client.Reactor` through `http.Call.FromClient`, or
 /// `rpc.Call.Loopback` in tests.
-pub fn Client.stream<I: std.Json, O: std.Json>(
+pub fn Client.stream<I: std.Json, O: std.Json + std.Storable>(
     c: Client,
     proc: StreamProc<I, O>,
     input: I,

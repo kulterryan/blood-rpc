@@ -84,7 +84,7 @@ pub fn Router.on<I: std.Json + Type, O: std.Json + Type>(
 ///
 /// It's `@inline` so that closures inside a handler can use the handler's own variables.
 @inline
-pub fn Router.stream<I: std.Json + Type, O: std.Json + Type>(
+pub fn Router.stream<I: std.Json + std.Storable + Type, O: std.Json + Type>(
     mut r: Router,
     proc: StreamProc<I, O>,
     handler: (move I, mut Emitter<O>) -> () fails E,
