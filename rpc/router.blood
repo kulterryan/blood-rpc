@@ -44,6 +44,8 @@ pub struct Router {
     priv reply: Option<str> = .None,
     priv events: Option<Vec<str>> = .None,
     priv endpoints: Vec<Endpoint> = [],
+    /// Names of the plugins installed during this pass, in installation order.
+    priv plugins: Vec<str> = [],
 }
 
 /// Answers `proc` with `handler`, which takes its input and returns its output. Write `?` after

@@ -1,0 +1,47 @@
+/// Reusable pieces of the todo app, installed once with `r.plugin`.
+namespace todo
+
+/// The todo procedures.
+pub const TODOS: rpc.Plugin = rpc.plugin("todo.todos", "The todo procedures.")
+
+/// The admin procedures, behind the admin token.
+pub const ADMIN: rpc.Plugin = rpc.plugin("todo.admin", "Adds admin.clear behind the admin token.")
+
+/// The todo procedure group.
+pub fn install_todos(mut r: rpc.Router) needs { Store } fails { rpc.Error } {
+    r.on(LIST) { input =>
+        let all = Store.list()
+        match input.done {
+            .Some(done) => all.filter { t => t.done == done },
+            .None => all,
+        }
+    }?
+    r.on(GET) { input => Store.find(input.id) ?? fail no_todo(input.id) }?
+    r.on(ADD) { input => Store.add(input.title) }?
+    r.on(FINISH) { input => Store.finish(input.id) ?? fail no_todo(input.id) }?
+    r.stream(WATCH) { move input, out =>
+        for t in move Store.list() {
+            let keep = match input.done {
+                .Some(done) => t.done == done,
+                .None => true,
+            }
+            if keep { out.send(t) }
+        }
+    }?
+}
+
+/// Guards `admin.*` with `token` and adds `admin.clear`.
+pub fn install_admin(mut r: rpc.Router, req: http.Request, token: str) needs { Store } fails { rpc.Error } {
+    if r.calls("admin.") { require_token(req, token)? }
+    r.on(CLEAR) { _ =>
+        Store.clear()
+        rpc.Empty {}
+    }?
+}
+
+fn no_todo(id: u64) -> rpc.Error { rpc.not_found("no todo $id") }
+
+fn require_token(req: http.Request, token: str) fails { rpc.Error } {
+    let given = req.bearer() ?? fail rpc.unauthorized("send the admin token")
+    if !std.crypto.ct_eq(given, token) { fail rpc.forbidden("that's not the admin token") }
+}

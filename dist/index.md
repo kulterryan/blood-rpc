@@ -11,7 +11,7 @@ canonical: "https://blood-rpc-web.workers.dev/"
 
 blood-rpc is a small typed RPC framework for [Blood](https://blood-lang.org). One type. Server and client. Same bloodline. It speaks JSON-RPC 2.0 with typed SSE streams and is benchmarked head to head against 13 other frameworks.
 
-- [Install v0.2.0](https://blood-rpc-web.workers.dev/guide/#install)
+- [Install v0.3.0](https://blood-rpc-web.workers.dev/guide/#install)
 - [Read the guide](https://blood-rpc-web.workers.dev/guide/)
 - [View on GitHub](https://github.com/kulterryan/blood-rpc)
 
@@ -21,6 +21,7 @@ blood-rpc is a small typed RPC framework for [Blood](https://blood-lang.org). On
 - **Speaks JSON-RPC 2.0.** Standard method calls, batches, notifications and integer error codes, with the typed `rpc.Error` preserved in `error.data`.
 - **Screened before transfusion.** The type system is the validator: `type Title = str where self.len() > 0` is checked before your handler runs.
 - **Handlers are plain closures.** They can capture variables, use services and `fail`.
+- **Plugins that install once.** A named plugin bundles procedures and guards, composes with other plugins, and never installs twice.
 - **Lab tests need no socket.** The same client runs against the app in memory.
 - **Streams with types.** A `stream` procedure emits typed items as Server-Sent Events.
 - **Universal donor.** OpenAPI for every other language, at `/openapi.json`.
@@ -141,11 +142,15 @@ Yes. Blood clients share the procedure `const` directly. Any other language can 
 
 ### What do I need to run blood-rpc?
 
-You need Blood 0.0.23 or later. blood-rpc is v0.2.0 and early pre-alpha, so it is not recommended for production yet.
+You need Blood 0.0.23 or later. blood-rpc is v0.3.0 and early pre-alpha, so it is not recommended for production yet.
 
 ### How does validation work?
 
 The type system is the validator. Refined types such as `Title` are checked before a handler runs, and invalid input becomes JSON-RPC `-32602 Invalid params` with the typed `rpc.Error` preserved in `error.data`.
+
+### Does blood-rpc support plugins?
+
+Yes. Declare a `rpc.Plugin` with `rpc.plugin("name")` and install it with `r.plugin(PLUGIN) { mut r => ... }?`. Plugins can add procedures, use the app's services, capture configuration, guard groups with `r.calls(...)`, and compose with other plugins. Installing the same name twice in one routes pass is skipped, and plugin procedures appear in the contract and OpenAPI.
 
 ## Before you bleed
 
